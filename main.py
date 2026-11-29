@@ -3,6 +3,7 @@ from telegram.ext import (Application, CommandHandler, MessageHandler,
                           CallbackQueryHandler, filters)
 
 import handlers as h
+import videx_bot
 import autopilot
 import replies
 from config import (TELEGRAM_TOKEN, SCAN_INTERVAL_S, SEND_INTERVAL_S, DIGEST_HOUR, TZ,
@@ -35,6 +36,8 @@ def main():
     app.add_handler(CommandHandler("files", h.files_cmd))
     app.add_handler(CommandHandler("profiles", h.profiles_cmd))
     app.add_handler(CommandHandler("language", h.language_cmd))
+    app.add_handler(CommandHandler("videx", videx_bot.videx_cmd))
+    app.add_handler(CallbackQueryHandler(videx_bot.on_videx, pattern=r"^vx:"))
     app.add_handler(CallbackQueryHandler(h.on_lang, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(h.on_profiles, pattern=r"^prof:"))
     app.add_handler(CallbackQueryHandler(h.on_files, pattern=r"^files:"))
@@ -52,6 +55,8 @@ def main():
     # ---- CV upload
     app.add_handler(MessageHandler(filters.Document.ALL, h.on_document))
     app.add_handler(MessageHandler(filters.PHOTO, h.on_photo))
+    # free text is only used as an answer to an open /videx question (ignored otherwise)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, videx_bot.on_text))
     app.add_error_handler(h.on_error)
 
     # ---- scheduled jobs

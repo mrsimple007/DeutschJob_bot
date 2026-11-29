@@ -215,3 +215,9 @@ notify pgrst, 'reload schema';
 alter table deutschjob_users
   add column if not exists letter_lang text not null default 'de' check (letter_lang in ('de','en'));
 notify pgrst, 'reload schema';
+
+-- 9. VIDEX visa form answers (/videx): Fernet-encrypted JSON (passport, parents, address...), one blob per profile.
+--    Deleted with the profile row (/delete). Never stored in plain text.
+alter table deutschjob_users
+  add column if not exists videx_enc text;
+notify pgrst, 'reload schema';

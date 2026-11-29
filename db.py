@@ -266,3 +266,13 @@ def create_profile(owner: int) -> int:
             sb.table(T_USERS).insert({"tg_id": pid, "owner_id": owner, "updated_at": now_iso()}).execute()
             return pid
     raise RuntimeError("could not allocate a profile id")
+
+
+# ------------------------------------------------------------------ VIDEX answers (encrypted JSON, one blob per profile)
+def get_videx_enc(tg_id: int) -> Optional[str]:
+    r = sb.table(T_USERS).select("videx_enc").eq("tg_id", tg_id).limit(1).execute()
+    return r.data[0].get("videx_enc") if r.data else None
+
+
+def set_videx_enc(tg_id: int, enc: Optional[str]) -> None:
+    sb.table(T_USERS).update({"videx_enc": enc, "updated_at": now_iso()}).eq("tg_id", tg_id).execute()

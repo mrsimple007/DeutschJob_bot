@@ -8,3 +8,4 @@ tzdata
 cryptography
 gspread
 fpdf2>=2.7
+playwright>=1.45      # /videx: run `playwright install --with-deps chromium` once on the server

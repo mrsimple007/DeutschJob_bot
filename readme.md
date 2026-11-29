@@ -218,10 +218,29 @@ MAX_SHOW=10
 | `/auto limit N` | *(planned)* daily application limit, 1-10 |
 | `/note <text>` | *(planned)* add context for letters |
 | `/delete` | *(planned)* delete all stored data |
+| `/videx` | Fill the official German visa form (VIDEX) for the active profile and get the barcode PDF |
 
 Buttons under each job: **Apply**, **Open**, **Skip**. Under a letter draft: **Send**, **Rewrite**, **Cancel** (email jobs) or **Open application page**, **Rewrite**, **Mark as applied** (web-form jobs).
 
 **Important:** the location extracted from the CV is where the candidate lives now, which may not be in Germany. It is not used for searching. Only a location set with `/location` is used.
+
+---
+
+## VIDEX visa form (/videx)
+
+Not connected to job search. `/videx` asks the questions of the official visa application form
+(videx.diplo.de), fills the web form in headless Chromium and sends back the **barcode PDF** (print, sign,
+bring to the appointment) and the **VIDEX save file** (re-import via "Daten importieren"). Nothing is submitted
+to an embassy.
+
+- Ready: **Skilled worker** (national D visa, purpose "Erwerbstätigkeit"). Job seeker, study and Schengen come next.
+- Answers are validated with VIDEX's own live rules (UPPERCASE Latin, DD.MM.YYYY, lengths) before filling.
+  Cyrillic is transliterated, phone `+` becomes `00`.
+- Answers are stored **encrypted** (`videx_enc`, Fernet with `ENCRYPTION_KEY`) per profile, reused next time,
+  and deleted by `/delete` or "Forget saved visa answers".
+- The web form has one child row: with more children the bot fills the first and says so.
+- Server setup: `pip install -r requirements.txt` and once `playwright install --with-deps chromium`.
+- Code: `videx_spec.py` (questions + validation), `videx_fill.py` (browser), `videx_bot.py` (Telegram flow).
 
 ---
 

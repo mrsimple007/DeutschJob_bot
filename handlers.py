@@ -86,7 +86,7 @@ def main_menu(uid: int) -> InlineKeyboardMarkup:
 
         [B("📬 Replies", callback_data="menu:replies"), B("⚡ Run now", callback_data="menu:run")],
         [B("📎 Attachments", callback_data="menu:files"), B("🌐 Letter language", callback_data="menu:language")],
-        [B("🗑 Delete my data", callback_data="menu:delete")],
+        [B("🛂 VIDEX visa form", callback_data="vx:open"), B("🗑 Delete my data", callback_data="menu:delete")],
     ]
     if is_admin(uid):
         rows.append([B("👥 Clients", callback_data="adm:open"), B("📊 Sheet", callback_data="adm:sheet")])
@@ -131,6 +131,7 @@ PUBLIC_COMMANDS = [
     BotCommand("replies", "Track employer replies in your inbox"),
     BotCommand("files", "Certificates and references sent with applications"),
     BotCommand("language", "Cover letter language: German or English"),
+    BotCommand("videx", "Fill the German visa form (VIDEX) and get the PDF"),
     BotCommand("delete", "Delete all your data"),
 ]
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
@@ -1119,8 +1120,8 @@ async def delete_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                 InlineKeyboardButton("Cancel", callback_data="delete:no")]])
     await update.effective_message.reply_text(
         f"Profile: {name}\n"
-        "This permanently deletes this profile's CV, attachments, email connection, settings, drafts and "
-        "application history. "
+        "This permanently deletes this profile's CV, attachments, email connection, settings, drafts, "
+        "saved VIDEX visa answers and application history. "
         "Emails already sent to employers cannot be recalled.", reply_markup=kb)
 
 
