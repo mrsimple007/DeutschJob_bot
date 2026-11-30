@@ -7,12 +7,14 @@ from telegram.ext import ContextTypes
 import sheets
 import db, mailer
 from db import arun
-from jobs import find_jobs_cached, is_bad_email
+from jobs import is_bad_email
+import sources
 from llm import write_letter_sync, letter_lang, LETTER_LANGS
 from letters import job_url
 from matching import quick_info
 from config import (TZ, WORK_START, WORK_END, CANCEL_WINDOW_MIN, JITTER_MAX_MIN, SEND_BATCH,
-                    SEND_GAP, EMPLOYER_COOLDOWN_DAYS, DRY_RUN, ALLOW_SHARED_SENDER, ADMIN_IDS, log)
+                    SEND_GAP, EMPLOYER_COOLDOWN_DAYS, DRY_RUN, ALLOW_SHARED_SENDER, ADMIN_IDS,
+                    TEST_PROFILE_IDS, log)
 
 esc = lambda x: html.escape(str(x if x is not None else ""))
 
@@ -70,7 +72,7 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
         st["note"] = "daily limit reached"
         return st
 
-    jobs = await find_jobs_cached(profile.get("job_titles") or [], u.get("location"))
+    jobs = await sources.find_for_user(u)      # Bundesagentur (+ Arbeitnow, link-only) and/or NAV Norway
     known = set(await arun(db.known_refnrs, uid))
     bounced = await arun(db.bad_emails)              # addresses that bounced before (reply tracking)
     st["total"] = len(jobs)
@@ -222,8 +224,9 @@ async def send_one(ctx, row: dict) -> str:
             await arun(db.mark_failed, app_id, str(e))
             msg = (f"⚠️ Auto-send failed: {esc(row['title'])} · {esc(row['employer'])}\n{esc(str(e)[:200])}\n"
                    f"{job_line(job, row.get('letter'))}")
-            await notify_admins(ctx, f"⚠️ <b>Send failed</b> for {esc(who)} ({uid})\n"
-                                     f"{esc(row['title'])} · {esc(row['employer'])}\n{esc(str(e)[:300])}")
+            if uid not in TEST_PROFILE_IDS:                  # test profiles: owner's chat only
+                await notify_admins(ctx, f"⚠️ <b>Send failed</b> for {esc(who)} ({uid})\n"
+                                         f"{esc(row['title'])} · {esc(row['employer'])}\n{esc(str(e)[:300])}")
             status = "failed"
     try:
         if db.chat_id(user):
@@ -247,7 +250,7 @@ def fmt_stats_line(r: dict) -> str:
 async def daily_digest(ctx: ContextTypes.DEFAULT_TYPE):
     if not ADMIN_IDS:
         return
-    rows = await arun(db.client_stats)
+    rows = [r for r in await arun(db.client_stats) if r["tg_id"] not in TEST_PROFILE_IDS]
     if not rows:
         return
     total = sum(r["sent_today"] for r in rows)

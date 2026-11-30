@@ -84,6 +84,51 @@ def put_cache(k: str, data: list) -> None:
     sb.table(T_CACHE).upsert({"k": k, "data": data, "ts": now_iso()}, on_conflict="k").execute()
 
 
+def delete_jobs(refnrs: list) -> None:
+    for i in range(0, len(refnrs), 200):                 # keep the request URL short
+        sb.table(T_JOBS).delete().in_("refnr", refnrs[i:i + 200]).execute()
+
+
+# ------------------------------------------------------------------ extra sources (sources.py)
+T_NAV = "deutschjob_nav_ads"
+T_STATE = "deutschjob_feed_state"
+
+
+def state_get(k: str) -> Optional[str]:
+    r = sb.table(T_STATE).select("v").eq("k", k).limit(1).execute()
+    return r.data[0]["v"] if r.data else None
+
+
+def state_set(k: str, v: Optional[str]) -> None:
+    sb.table(T_STATE).upsert({"k": k, "v": v, "updated_at": now_iso()}, on_conflict="k").execute()
+
+
+def nav_upsert(rows: list) -> None:
+    """rows: [{"uuid": str, "data": dict}]"""
+    if rows:
+        sb.table(T_NAV).upsert([{**r, "updated_at": now_iso()} for r in rows], on_conflict="uuid").execute()
+
+
+def nav_delete(uuids: list) -> None:
+    for i in range(0, len(uuids), 200):
+        sb.table(T_NAV).delete().in_("uuid", uuids[i:i + 200]).execute()
+
+
+def nav_all() -> list:
+    out, start = [], 0
+    while True:
+        r = sb.table(T_NAV).select("uuid,data").range(start, start + 999).execute()
+        out += r.data
+        if len(r.data) < 1000:
+            return out
+        start += 1000
+
+
+def any_profile_in(country: str) -> bool:
+    r = sb.table(T_USERS).select("tg_id").like("search_countries", f"%{country}%").limit(1).execute()
+    return bool(r.data)
+
+
 # ------------------------------------------------------------------ applications
 def get_app(tg_id: int, refnr: str) -> Optional[dict]:
     r = (sb.table(T_APPS).select("*").eq("tg_id", tg_id).eq("refnr", refnr).limit(1).execute())

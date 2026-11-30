@@ -185,6 +185,9 @@ All settings are environment variables, loaded from `.env`.
 | `SMTP_PASS` | SMTP password or app password | |
 | `DRY_RUN` | `1` sends all emails to `SMTP_USER` instead of employers | `1` |
 | `MAX_SHOW` | Maximum jobs shown per search | `10` |
+| `ARBEITNOW` | `0` turns the Arbeitnow source off | `1` |
+| `TEST_PROFILE_IDS` | Profile ids (comma-separated, extra profiles are negative) left out of admin "Send failed" alerts and the daily summary | empty |
+| `NAV_FEED_TOKEN` | Private consumer token for NAV's job feed (Norway). Empty = NAV's rotating public test token | empty |
 
 Example `.env`:
 
@@ -211,6 +214,7 @@ MAX_SHOW=10
 | `/start` | Show help |
 | *(send a PDF/DOCX)* | Upload and parse a CV |
 | `/profile` | Show the parsed profile |
+| `/location` | Countries (🇩🇪 / 🇳🇴, toggle) and city buttons |
 | `/location Berlin` | Search near a German city |
 | `/location clear` | Search all of Germany (default) |
 | `/search` | Find jobs and show them with buttons |
@@ -270,6 +274,33 @@ Notes:
 - Contact emails are found by scanning the details response with a regex. Only a minority of listings contain one, because most employers use their own application portal.
 
 Avoid scraping LinkedIn, Indeed, StepStone or XING. It violates their terms and gets blocked.
+
+## More job sources: Arbeitnow (Germany) and NAV (Norway)
+
+Code: `sources.py`. Each profile chooses its countries in 📍 Location (🇩🇪 Germany, 🇳🇴 Norway, or both).
+
+**Arbeitnow** (Germany, `https://www.arbeitnow.com/api/job-board-api`, free, no key)
+- About 1,150 German jobs (15 pages of 300, filtered to German locations). Cached in memory for 3 h.
+- The ads contain **no email address**, so these jobs are **link-only**. `/search` shows them with an "Open"
+  link and "via Arbeitnow" (their terms ask for a link back). Auto mode never applies to them.
+- Matching: a job matches a profile title when its title contains all words of that title (German and English
+  titles).
+- Terms: free, "please do not abuse". **Commercial use: they ask you to contact them and propose a monthly fee.**
+  Set `ARBEITNOW=0` to switch it off.
+
+**NAV Arbeidsplassen** (Norway, official feed `https://pam-stilling-feed.nav.no`, free)
+- A job (`nav_sync`, every 30 min, only while a profile searches Norway) follows the change feed, fetches new or
+  changed ads, and keeps only **English-language** ads (about 6% of NAV ads) in `deutschjob_nav_ads`. Ads that
+  become inactive or expire are deleted, as NAV's terms require. Of the contact persons only the email is stored.
+- First run: ads changed in the last 14 days, 3 feed pages per run, so it catches up over a few runs.
+- Email: the ad's `contactList` email (present in roughly half of the English ads). Letters for Norway are
+  always in English.
+- Token: set `NAV_FEED_TOKEN`. Get it for free by emailing nav.team.arbeidsplassen@nav.no with your company name,
+  contact email, phone and contact person, and confirming NAV's API terms. Without it, the bot uses NAV's
+  public test token, which rotates and is not meant for production.
+- NAV's terms say the "apply" action should link to the employer's own application page. Emailing the ad's
+  contact automatically is a gray zone: ask NAV about it when you request the token
+  (`docs/adr/0003-more-job-sources.md`).
 
 ---
 

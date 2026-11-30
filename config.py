@@ -84,6 +84,19 @@ BA_HEADERS = {"X-API-Key": "jobboerse-jobsuche"}
 SEARCH_PATHS = ["/pc/v6/jobs", "/pc/v4/app/jobs", "/pc/v4/jobs"]
 DETAIL_PATHS = ["/pc/v4/jobdetails/{}", "/pc/v3/jobdetails/{}"]
 
+# ------------------------------------------------------------------ extra job sources (sources.py)
+COUNTRIES = {"de": "🇩🇪 Germany", "no": "🇳🇴 Norway"}
+ARBEITNOW_ON = os.getenv("ARBEITNOW", "1") == "1"      # Germany, link-only jobs (no emails in the data)
+ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
+ARBEITNOW_MAX_PAGES = 15
+NAV_FEED_BASE = "https://pam-stilling-feed.nav.no"
+# Private consumer token from NAV (free, request it from nav.team.arbeidsplassen@nav.no). Empty = NAV's rotating
+# public test token, which is meant for trying the API, not for production.
+NAV_FEED_TOKEN = os.getenv("NAV_FEED_TOKEN", "")
+NAV_SYNC_INTERVAL_S = 30 * 60
+NAV_FIRST_SYNC_DAYS = 14              # first sync reads ads changed in the last N days
+NAV_MAX_PAGES_PER_SYNC = 3            # 1000 feed items per page (~500 ad fetches each); catches up over runs
+
 # ------------------------------------------------------------------ storage / security / admin
 SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "deutschjob-cvs")
 ENCRYPTION_KEY = os.environ["ENCRYPTION_KEY"]   # Fernet key, encrypts clients' SMTP passwords
@@ -91,6 +104,9 @@ ADMIN_IDS = {int(x) for x in re.split(r"[,\s;]+", os.getenv("ADMIN_IDS", "")) if
 # Shared sender (SMTP_USER above) is used only in DRY_RUN, or if you explicitly allow it.
 ALLOW_SHARED_SENDER = os.getenv("ALLOW_SHARED_SENDER", "0") == "1"
 DIGEST_HOUR = 18   # daily admin summary, Berlin time
+# Test profiles (profile ids, extra profiles are negative): left out of admin "Send failed" alerts and the daily
+# summary. The profile's own chat still gets every message. Example: TEST_PROFILE_IDS=-693519734451
+TEST_PROFILE_IDS = {int(x) for x in re.findall(r"-?\d+", os.getenv("TEST_PROFILE_IDS", ""))}
 # ------------------------------------------------------------------ reply tracking (IMAP)
 REPLY_CHECK_INTERVAL_S = 30 * 60      # check opted-in inboxes every 30 minutes
 REPLY_LOOKBACK_DAYS = 60              # only match replies to applications sent in this window

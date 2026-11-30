@@ -2,6 +2,14 @@
 
 ## 2026-11-30
 
+### Added (job sources)
+- **Norway** (NAV Arbeidsplassen feed, English-language ads only) and **Arbeitnow** (Germany, link-only) next to
+  the Bundesagentur. Per-profile countries in 📍 Location. Norway letters are always English.
+  See `docs/changes/2026-11-30-job-sources-arbeitnow-nav.md` and `docs/adr/0003-more-job-sources.md`.
+- Schema section 10: `search_countries`, `deutschjob_nav_ads`, `deutschjob_feed_state`.
+- Env: `NAV_FEED_TOKEN` (optional), `ARBEITNOW` (default on).
+- Env: `TEST_PROFILE_IDS`: test profiles are left out of admin "Send failed" alerts and the daily summary.
+
 ### Fixed
 - `/videx`: the PDF caption, review and question headers show the applicant's name from the form answers
   (first names + surname), not the bot profile's name.

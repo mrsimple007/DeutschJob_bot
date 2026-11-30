@@ -7,12 +7,12 @@ from telegram.ext import ContextTypes
 import sheets
 import db, mailer, storage, crypto
 from db import arun, now_iso
-from jobs import find_jobs_cached
+import sources
 from llm import parse_cv_sync, write_letter_sync, letter_docx, GeminiBusy, letter_lang, LETTER_LANGS
 from matching import quick_info
 from autopilot import fmt_stats_line
 from config import (MAX_SHOW, DRY_RUN, ALLOW_SHARED_SENDER, ADMIN_IDS, EMAIL_RE,
-                    CANCEL_WINDOW_MIN, WORK_START, WORK_END, MAX_PROFILES, USER_WAIT_S, log, step)
+                    CANCEL_WINDOW_MIN, WORK_START, WORK_END, MAX_PROFILES, USER_WAIT_S, COUNTRIES, log, step)
 import autopilot
 from autopilot import cb, job_line
 import replies
@@ -93,8 +93,10 @@ def main_menu(uid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def city_kb(current) -> InlineKeyboardMarkup:
-    rows, row = [], []
+def city_kb(current, user=None) -> InlineKeyboardMarkup:
+    cs = sources.countries(user)
+    rows, row = [[B(("✅ " if c in cs else "☐ ") + label, callback_data=f"loc:cty:{c}")
+                  for c, label in COUNTRIES.items()]], []
     for c in CITIES:
         mark = "✅ " if current and current.lower() == c.lower() else ""
         row.append(B(mark + c, callback_data=f"loc:{c}"))
@@ -249,10 +251,7 @@ async def location_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not ctx.args:
         u = await arun(db.get_user, uid)
         cur = (u or {}).get("location")
-        await update.effective_message.reply_text(
-            f"📍 Search location: {cur or 'all of Germany'}\n\n"
-            "Pick a city below, or type /location <city> for any other place.",
-            reply_markup=city_kb(cur))
+        await update.effective_message.reply_text(_location_text(u), reply_markup=city_kb(cur, u))
         return
     val = " ".join(ctx.args)[:80]
     if val.lower() in ("clear", "all", "germany", "deutschland"):
@@ -264,19 +263,43 @@ async def location_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     log.info("[tg] user %s location -> %s", uid, val)
 
 
+def _location_text(u) -> str:
+    return (f"🌍 Countries: {', '.join(COUNTRIES[c] for c in sources.countries(u))}\n"
+            f"📍 City in Germany: {(u or {}).get('location') or 'all of Germany'}\n\n"
+            "Tap a country to switch it on or off. Pick a city below, or type /location <city> for any other "
+            "place in Germany.\n🇳🇴 Norway: all of Norway, English-language ads only (about 6% of NAV's ads), "
+            "letters in English.")
+
+
 async def on_location_pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
     val = q.data.split(":", 1)[1]
-    if val != "clear" and val not in CITIES:
-        return
-    loc = None if val == "clear" else val
     pid = await current_pid(update, ctx)
-    await arun(db.update_user, pid, location=loc)
-    log.info("[tg] user %s location -> %s", pid, loc)
+    if val.startswith("cty:"):                         # toggle a search country (at least one stays on)
+        c = val[4:]
+        if c not in COUNTRIES:
+            return await q.answer()
+        u = await arun(db.get_user, pid)
+        cs = sources.countries(u)
+        cs = [x for x in cs if x != c] if c in cs else cs + [c]
+        if not cs:
+            return await q.answer("Keep at least one country.", show_alert=True)
+        await q.answer()
+        await arun(db.update_user, pid, search_countries=",".join(x for x in COUNTRIES if x in cs))
+        log.info("[tg] user %s countries -> %s", pid, cs)
+        if "no" in cs:
+            asyncio.create_task(sources.nav_sync())     # first Norway ads without waiting 30 minutes
+    else:
+        await q.answer()
+        if val != "clear" and val not in CITIES:
+            return
+        loc = None if val == "clear" else val
+        await arun(db.update_user, pid, location=loc)
+        log.info("[tg] user %s location -> %s", pid, loc)
+    u = await arun(db.get_user, pid)
     try:
-        await q.edit_message_text(f"📍 Search location: {loc or 'all of Germany'}\n\nRun /search to use it.",
-                                  reply_markup=city_kb(loc))
+        await q.edit_message_text(_location_text(u) + "\n\nRun /search to use it.",
+                                  reply_markup=city_kb((u or {}).get("location"), u))
     except Exception:
         pass
 
@@ -659,7 +682,7 @@ async def _profiles_view(owner: int, active: int):
         lines.append(
             f"{star}<b>{esc(name)}</b> · {_langs(p)}\n"
             f"   {'🟢 auto ON' if p.get('auto_on') else '⚪ auto off'} · {today}/{p.get('daily_limit')} today · "
-            f"📍 {esc(p.get('location') or 'all DE')}\n"
+            f"📍 {esc(sources.where_text(p))}\n"
             f"   ✍️ {LETTER_LANGS[letter_lang(p)]} letters · ✉️ {esc(p.get('smtp_user') or 'no sender')} · "
             f"📬 replies {'ON' if p.get('track_replies') else 'off'}"
             f"{'' if p.get('cv_path') else ' · ⚠️ no CV'}")
@@ -685,7 +708,7 @@ async def _profile_card(p: dict, active: int):
             f"{' (active)' if pid == active else ''}\n"
             f"{esc(prof.get('seniority') or '?')} · {esc(prof.get('years_experience') or '?')} yrs · {_langs(p)}\n"
             f"🔎 {esc(', '.join(prof.get('job_titles') or []) or '-')}\n"
-            f"📍 Search: {esc(p.get('location') or 'all of Germany')}\n"
+            f"📍 Search: {esc(sources.where_text(p))}\n"
             f"📄 CV: {'yes' if p.get('cv_path') else 'missing'} · 📎 extra files: {len(p.get('attachments') or [])}\n"
             f"✍️ Letter language: {LETTER_LANGS[letter_lang(p)]}\n"
             f"✉️ Sender: {esc(p.get('smtp_user') or 'not connected')}\n"
@@ -892,7 +915,7 @@ async def _client_card(tg_id: int):
     u = await arun(db.get_user, tg_id) or {}
     text = (fmt_stats_line(r) +
             f"\n   limit {u.get('daily_limit')}/day · "
-            f"📍 {esc(u.get('location') or 'all of Germany')}")
+            f"📍 {esc(sources.where_text(u))}")
     kb = [[B("📄 Latest applications", callback_data=f"adm:a:{tg_id}")]]
     if r["auto_on"]:
         kb.append([B("⏸ Turn auto OFF", callback_data=f"adm:off:{tg_id}")])
@@ -1018,11 +1041,12 @@ async def search_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     where = user.get("location")
     titles = profile.get("job_titles") or []
-    log.info("[search] user=%s where=%s titles=%s", uid, where or "Germany", titles)
+    log.info("[search] user=%s where=%s countries=%s titles=%s", uid, where or "Germany",
+             sources.countries(user), titles)
     msg = await update.effective_message.reply_text(
-        f"👤 {db.profile_name(user)}\n🔎 Searching jobs in {where or 'all of Germany'}...")
+        f"👤 {db.profile_name(user)}\n🔎 Searching jobs in {sources.where_text(user)}...")
     try:
-        jobs = await find_jobs_cached(titles, where)
+        jobs = await sources.find_for_user(user)
         known = set(await arun(db.known_refnrs, uid))
         jobs = [j for j in jobs if j["refnr"] not in known]
     except Exception as e:
@@ -1030,7 +1054,9 @@ async def search_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await msg.edit_text(f"Search failed: {e}")
         return
     if not jobs:
-        await msg.edit_text("No new jobs found. Try another city with /location or /location clear.")
+        await msg.edit_text("No new jobs found. Try another city or country with /location."
+                            + ("\n🇳🇴 Norway: only the few English-language ads are used, so matches are rare."
+                               if "no" in sources.countries(user) else ""))
         return
 
     for j in jobs:
@@ -1039,13 +1065,18 @@ async def search_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await msg.edit_text(f"📋 Found {len(jobs)} jobs, showing {min(len(jobs), MAX_SHOW)}:")
 
     for job in jobs[:MAX_SHOW]:
+        flag = "🇳🇴 " if job.get("country") == "no" else ""
         lines = [f"<b>{esc(job['title'])}</b>",
-                 f"🏢 {esc(job['employer'])} · 📍 {esc(job['place'])}"]
+                 f"🏢 {esc(job['employer'])} · 📍 {flag}{esc(job['place'])}"]
         if job["matched_skills"]:
             lines.append(f"✅ Skills in ad: {esc(', '.join(job['matched_skills']))}")
         if job["german_warning"]:
             lines.append("⚠️ Ad seems to require strong German (C1+)")
         lines.append("✉️ Email: " + esc(job["email"]) if job["email"] else "🔗 Application via website")
+        if job.get("source") == "arbeitnow":
+            lines.append('<i>via <a href="https://www.arbeitnow.com">Arbeitnow</a></i>')   # their API terms ask for a link
+        elif job.get("source") == "nav":
+            lines.append('<i>via <a href="https://arbeidsplassen.nav.no">NAV Arbeidsplassen</a></i>')
         row = [InlineKeyboardButton("✍️ Apply", callback_data=cb("apply", job["refnr"], uid)),
                InlineKeyboardButton("🔗 Open", url=job["url"]),
                InlineKeyboardButton("Skip", callback_data=cb("skip", job["refnr"], uid))]
@@ -1071,7 +1102,7 @@ async def auto_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Auto mode: {'ON' if user['auto_on'] else 'OFF'}\n"
             f"Sender: {user.get('smtp_user') or 'not connected (/sender)'}\n"
             f"Daily limit: {user['daily_limit']} (used today: {today})\n"
-            f"Location: {user.get('location') or 'all of Germany'}\n\n"
+            f"Search: {sources.where_text(user)}\n\n"
             f"/auto on | off | limit N (1-{MAX_DAILY})")
         return
 

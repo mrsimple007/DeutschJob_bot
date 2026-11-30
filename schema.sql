@@ -221,3 +221,23 @@ notify pgrst, 'reload schema';
 alter table deutschjob_users
   add column if not exists videx_enc text;
 notify pgrst, 'reload schema';
+
+-- 10. More job sources (sources.py): search countries per profile, Norwegian NAV ads (English-language only)
+--     Rollback: drop table deutschjob_nav_ads; drop table deutschjob_feed_state;
+--               alter table deutschjob_users drop column search_countries;
+alter table deutschjob_users
+  add column if not exists search_countries text not null default 'de'
+  check (search_countries in ('de', 'no', 'de,no'));
+create table if not exists deutschjob_nav_ads (        -- active English ads from NAV's feed; removed when inactive
+  uuid        text primary key,
+  data        jsonb not null,
+  updated_at  timestamptz not null default now()
+);
+create table if not exists deutschjob_feed_state (     -- feed cursors, e.g. k = 'nav_cursor'
+  k           text primary key,
+  v           text,
+  updated_at  timestamptz not null default now()
+);
+alter table deutschjob_nav_ads    enable row level security;
+alter table deutschjob_feed_state enable row level security;
+notify pgrst, 'reload schema';

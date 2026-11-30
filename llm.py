@@ -189,6 +189,7 @@ years_experience (number),
 job_titles (4-6 SHORT job titles, 1-2 words each, in GERMAN exactly as they appear in
 German job ads, e.g. "Disponent", "Logistikmitarbeiter", "Werkstudent Logistik",
 "Sachbearbeiter Logistik"; avoid English titles and long phrases; most relevant first),
+job_titles_en (the same 4-6 titles as SHORT English job titles used in English job ads, same order),
 skills (list), german_level (A1-C2, native, or unknown), english_level,
 education (short string), summary (2 sentences).
 Use null if something is not in the CV. Do not invent information."""
@@ -259,14 +260,33 @@ def letter_lang(u: Optional[dict]) -> str:
     return lang if lang in LETTER_LANGS else "de"
 
 
+TITLES_EN_PROMPT = """Translate these German job titles into SHORT English job titles as used in English job ads
+(1-3 words each, same order). Return ONLY JSON: {"titles": [str, ...]}.
+Titles: """
+
+
+def translate_titles_sync(titles: list, deadline_s: Optional[float] = None) -> list:
+    """English versions of the profile's German job titles (for English-language job sources)."""
+    data = gemini_json(TITLES_EN_PROMPT + json.dumps(titles, ensure_ascii=False), label="titles-en",
+                       deadline_s=deadline_s)
+    out = data.get("titles") if isinstance(data, dict) else data
+    return [str(t).strip() for t in (out or []) if str(t).strip()][:8]
+
+
 def write_letter_sync(profile: dict, job: dict, note: Optional[str] = None,
                       deadline_s: Optional[float] = None, lang: str = "de") -> dict:
     lang = lang if lang in LETTER_LANGS else "de"
+    rules = _LETTER_RULES[lang]
+    if job.get("country") == "no":                  # Norway: English letters, no "move to Germany"
+        lang, rules = "en", _LETTER_RULES["en"].replace("a move to Germany", "a move to Norway").replace(
+            " (the job ad may be in German; write in English anyway)", "")
+    # Only Bundesagentur jobs have a reference number an employer knows; other sources have internal ids.
+    refnr = job["refnr"] if not job.get("source") else "none"
     prompt = LETTER_PROMPT.format(
-        rules=_LETTER_RULES[lang],
+        rules=rules + '- If refnr is "none", leave the reference number part out of the subject.\n',
         profile=json.dumps(profile, ensure_ascii=False),
         note=(note or "none"),
-        title=job["title"], employer=job["employer"], refnr=job["refnr"],
+        title=job["title"], employer=job["employer"], refnr=refnr,
         description=(job["description"] or "")[:3000],
     )
     data = gemini_json(prompt, label="cover-letter", deadline_s=deadline_s)

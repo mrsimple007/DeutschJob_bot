@@ -6,8 +6,9 @@ import handlers as h
 import videx_bot
 import autopilot
 import replies
+import sources
 from config import (TELEGRAM_TOKEN, SCAN_INTERVAL_S, SEND_INTERVAL_S, DIGEST_HOUR, TZ,
-                    REPLY_CHECK_INTERVAL_S, log)
+                    REPLY_CHECK_INTERVAL_S, NAV_SYNC_INTERVAL_S, log)
 
 
 def main():
@@ -66,6 +67,7 @@ def main():
     app.job_queue.run_repeating(autopilot.send_due, interval=SEND_INTERVAL_S, first=30, name="send_due")
     app.job_queue.run_repeating(replies.check_all, interval=REPLY_CHECK_INTERVAL_S, first=120,
                                 name="check_replies")
+    app.job_queue.run_repeating(sources.nav_sync, interval=NAV_SYNC_INTERVAL_S, first=90, name="nav_sync")
     app.job_queue.run_daily(autopilot.daily_digest, time=dtime(DIGEST_HOUR, 0, tzinfo=TZ), name="digest")
 
     log.info("Bot started, polling...")
