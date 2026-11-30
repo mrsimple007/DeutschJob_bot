@@ -9,6 +9,11 @@
 - Schema section 10: `search_countries`, `deutschjob_nav_ads`, `deutschjob_feed_state`.
 - Env: `NAV_FEED_TOKEN` (optional), `ARBEITNOW` (default on).
 - Env: `TEST_PROFILE_IDS`: test profiles are left out of admin "Send failed" alerts and the daily summary.
+- Norway and Arbeitnow are switched on **only for test profiles** (`TEST_PROFILE_IDS`); other profiles search
+  the Bundesagentur only, as before.
+- ⚡ Run now: shows the profile's countries and offers "🇳🇴 Add Norway"; updates Norway's ads before
+  scanning; the result is broken down per country (found, new with email, queued); Arbeitnow jobs are counted
+  as link-only, not as "no email".
 
 ### Fixed
 - `/videx`: the PDF caption, review and question headers show the applicant's name from the form answers

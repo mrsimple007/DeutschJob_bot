@@ -62,7 +62,8 @@ async def scan_all(ctx: ContextTypes.DEFAULT_TYPE):
 
 async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = False) -> dict:
     uid, profile = u["tg_id"], u["profile"]
-    st = dict(total=0, known=0, no_email=0, cooldown=0, letter_failed=0, queued=0, note="")
+    st = dict(total=0, known=0, no_email=0, link_only=0, cooldown=0, letter_failed=0, queued=0, note="",
+              countries=sources.countries(u), by={})
     queued_refs = []
     if not (db.has_sender(u) or DRY_RUN or ALLOW_SHARED_SENDER):
         st["note"] = "no sender connected"
@@ -78,12 +79,18 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
     st["total"] = len(jobs)
     cands = []
     for j in jobs:
+        by = st["by"].setdefault(j.get("country") or "de", {"found": 0, "with_email": 0, "queued": 0})
+        by["found"] += 1
+        if j.get("source") == "arbeitnow":           # link-only source: never auto-applied
+            st["link_only"] += 1
+            continue
         if j["refnr"] in known:
             st["known"] += 1
             continue
         if not j.get("email") or is_bad_email(j["email"]) or j["email"].lower() in bounced:
             st["no_email"] += 1
             continue
+        by["with_email"] += 1
         quick_info(profile, j)          # only used for sorting
         cands.append(j)
     cands.sort(key=lambda j: j["score"], reverse=True)
@@ -110,6 +117,7 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
             continue
         remaining -= 1
         st["queued"] += 1
+        st["by"][job.get("country") or "de"]["queued"] += 1
         queued_refs.append(job["refnr"])
         sheets.fire(uid, job["refnr"])
         await notify_queued(ctx, u, job, letter, send_after)

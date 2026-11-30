@@ -186,7 +186,7 @@ All settings are environment variables, loaded from `.env`.
 | `DRY_RUN` | `1` sends all emails to `SMTP_USER` instead of employers | `1` |
 | `MAX_SHOW` | Maximum jobs shown per search | `10` |
 | `ARBEITNOW` | `0` turns the Arbeitnow source off | `1` |
-| `TEST_PROFILE_IDS` | Profile ids (comma-separated, extra profiles are negative) left out of admin "Send failed" alerts and the daily summary | empty |
+| `TEST_PROFILE_IDS` | Test profile ids (comma-separated, extra profiles are negative). Only these get Norway and Arbeitnow, and they are left out of admin "Send failed" alerts and the daily summary | empty |
 | `NAV_FEED_TOKEN` | Private consumer token for NAV's job feed (Norway). Empty = NAV's rotating public test token | empty |
 
 Example `.env`:
@@ -277,7 +277,9 @@ Avoid scraping LinkedIn, Indeed, StepStone or XING. It violates their terms and 
 
 ## More job sources: Arbeitnow (Germany) and NAV (Norway)
 
-Code: `sources.py`. Each profile chooses its countries in 📍 Location (🇩🇪 Germany, 🇳🇴 Norway, or both).
+Code: `sources.py`. **For now only test profiles (`TEST_PROFILE_IDS`) use these sources**; all other profiles
+search the Bundesagentur only, as before. A test profile chooses its countries in 📍 Location (🇩🇪 Germany,
+🇳🇴 Norway, or both).
 
 **Arbeitnow** (Germany, `https://www.arbeitnow.com/api/job-board-api`, free, no key)
 - About 1,150 German jobs (15 pages of 300, filtered to German locations). Cached in memory for 3 h.

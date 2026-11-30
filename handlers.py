@@ -94,9 +94,9 @@ def main_menu(uid: int) -> InlineKeyboardMarkup:
 
 
 def city_kb(current, user=None) -> InlineKeyboardMarkup:
-    cs = sources.countries(user)
-    rows, row = [[B(("✅ " if c in cs else "☐ ") + label, callback_data=f"loc:cty:{c}")
-                  for c, label in COUNTRIES.items()]], []
+    cs, allowed = sources.countries(user), sources.allowed_countries(user)
+    rows, row = ([[B(("✅ " if c in cs else "☐ ") + COUNTRIES[c], callback_data=f"loc:cty:{c}") for c in allowed]]
+                 if len(allowed) > 1 else []), []                # country toggles: test profiles only
     for c in CITIES:
         mark = "✅ " if current and current.lower() == c.lower() else ""
         row.append(B(mark + c, callback_data=f"loc:{c}"))
@@ -157,35 +157,69 @@ async def run_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not sender_ok(user):
         await update.effective_message.reply_text("Connect your email first with /sender.")
         return
-    kb = InlineKeyboardMarkup([[B("⚡ Yes, scan and send now", callback_data="run:yes"),
-                                B("Cancel", callback_data="run:no")]])
-    await update.effective_message.reply_text(
-        f"This scans now and sends up to {user['daily_limit']} real applications within a minute or two, "
-        "ignoring the cancel window and work hours. Your daily limit still applies.",
-        reply_markup=kb)
+    await update.effective_message.reply_text(_run_text(user), reply_markup=_run_kb(user))
+
+
+def _run_text(user) -> str:
+    return (f"👤 {db.profile_name(user)}\n🌍 Searching: {sources.where_text(user)}\n\n"
+            f"This scans now and sends up to {user['daily_limit']} real applications within a minute or two, "
+            "ignoring the cancel window and work hours. Your daily limit still applies."
+            + ("\n🇳🇴 Norway: English-language ads with a contact email only; letters in English."
+               if "no" in sources.countries(user) else ""))
+
+
+def _run_kb(user) -> InlineKeyboardMarkup:
+    rows = [[B("⚡ Yes, scan and send now", callback_data="run:yes"), B("Cancel", callback_data="run:no")]]
+    if "no" in sources.allowed_countries(user) and "no" not in sources.countries(user):   # test profiles only
+        rows.insert(0, [B("🇳🇴 Add Norway to this profile", callback_data="run:addno")])
+    return InlineKeyboardMarkup(rows)
 
 
 async def on_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
+    uid = await current_pid(update, ctx)
+    if q.data == "run:addno":                         # switch Norway on for this profile, keep the Run prompt
+        user = await arun(db.get_user, uid)
+        if not user:
+            return
+        cs = sources.countries(user)
+        if "no" not in cs and "no" in sources.allowed_countries(user):
+            await arun(db.update_user, uid, search_countries=",".join(c for c in COUNTRIES if c in cs + ["no"]))
+            log.info("[tg] user %s countries -> %s (from Run)", uid, cs + ["no"])
+        user = await arun(db.get_user, uid)
+        try:
+            await q.edit_message_text(_run_text(user), reply_markup=_run_kb(user))
+        except Exception:
+            pass
+        return
     await clear_kb(q)
     if q.data != "run:yes":
         return
-    uid = await current_pid(update, ctx)
     user = await arun(db.get_user, uid)
     if not user or not user.get("profile"):
         return
     msg = await q.message.reply_text("⚡ Scanning...")
     try:
+        if "no" in sources.countries(user):           # bring Norway's ads up to date before scanning
+            await msg.edit_text("⚡ Updating Norway ads… (the first time can take a minute)")
+            await sources.nav_sync()
+            await msg.edit_text("⚡ Scanning...")
         st = await autopilot.scan_user(ctx, user, immediate=True)
     except Exception as e:
         log.exception("[run] scan failed")
         await msg.edit_text(f"Scan failed: {e}")
         return
+    lines = []
+    for c in st.get("countries") or ["de"]:
+        b = st.get("by", {}).get(c, {"found": 0, "with_email": 0, "queued": 0})
+        lines.append(f"{COUNTRIES[c]}: {b['found']} found · {b['with_email']} new with email · "
+                     f"{b['queued']} queued")
     await msg.edit_text(
-        f"Jobs found: {st['total']}\n"
+        "\n".join(lines) + "\n"
         f"Already seen: {st['known']} · no email: {st['no_email']} · employer cooldown: {st['cooldown']}"
         + (f" · letter failed: {st['letter_failed']}" if st["letter_failed"] else "")
+        + (f"\n🔗 Arbeitnow (link only, use /search): {st['link_only']}" if st.get("link_only") else "")
         + f"\n✅ Queued: {st['queued']}" + (f" — sending now..." if st["queued"] else "")
         + (f"\nℹ️ {st['note']}" if st["note"] else ""))
     if st.get("refnrs"):
@@ -264,8 +298,11 @@ async def location_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 def _location_text(u) -> str:
-    return (f"🌍 Countries: {', '.join(COUNTRIES[c] for c in sources.countries(u))}\n"
-            f"📍 City in Germany: {(u or {}).get('location') or 'all of Germany'}\n\n"
+    city = f"📍 Search location: {(u or {}).get('location') or 'all of Germany'}"
+    if len(sources.allowed_countries(u)) == 1:                 # normal profiles: Germany only, as before
+        return city + "\n\nPick a city below, or type /location <city> for any other place."
+    return (f"🧪 Test profile\n🌍 Countries: {', '.join(COUNTRIES[c] for c in sources.countries(u))}\n"
+            f"{city}\n\n"
             "Tap a country to switch it on or off. Pick a city below, or type /location <city> for any other "
             "place in Germany.\n🇳🇴 Norway: all of Norway, English-language ads only (about 6% of NAV's ads), "
             "letters in English.")
@@ -277,9 +314,9 @@ async def on_location_pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     pid = await current_pid(update, ctx)
     if val.startswith("cty:"):                         # toggle a search country (at least one stays on)
         c = val[4:]
-        if c not in COUNTRIES:
-            return await q.answer()
         u = await arun(db.get_user, pid)
+        if c not in sources.allowed_countries(u):
+            return await q.answer("Only available for test profiles.", show_alert=True)
         cs = sources.countries(u)
         cs = [x for x in cs if x != c] if c in cs else cs + [c]
         if not cs:

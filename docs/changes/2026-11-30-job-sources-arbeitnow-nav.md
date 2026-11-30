@@ -4,6 +4,10 @@ Date: 2026-11-30
 
 ## What
 
+**Scope (decided 2026-11-30): only test profiles (`TEST_PROFILE_IDS`) get Norway and Arbeitnow.** Other
+profiles search the Bundesagentur only and don't see the country toggles; the NAV sync runs only while a test
+profile has Norway on.
+
 - **📍 Location** has country toggles: 🇩🇪 Germany and 🇳🇴 Norway (at least one stays on). Stored per profile in
   `search_countries`.
 - **Germany:** Bundesagentur as before, plus **Arbeitnow** jobs that match the profile's job titles (German or

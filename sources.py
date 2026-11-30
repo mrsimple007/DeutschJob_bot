@@ -3,8 +3,10 @@
 - Arbeitnow (Germany): free public API, no key. Its ads contain no email address, so these jobs are link-only:
   shown in /search with an "Open" link, never auto-applied. Cached in memory for CACHE_TTL_H.
 - NAV Arbeidsplassen (Norway): NAV's official job-ad feed (pam-stilling-feed). `nav_sync` runs every 30 minutes
-  (only while a profile searches Norway), keeps the English-language ACTIVE ads in deutschjob_nav_ads and removes
+  (only while a test profile searches Norway), keeps the English-language ACTIVE ads in deutschjob_nav_ads and removes
   ads that become inactive or expire (NAV's API terms). The application email comes from the ad's contactList.
+
+For now both are switched on only for test profiles (TEST_PROFILE_IDS); other profiles use the Bundesagentur only.
 
 Job dicts have the keys of jobs.find_jobs plus "source" and "country". refnr is prefixed per source ("an:", "no:")
 and short enough for Telegram button data."""
@@ -18,7 +20,8 @@ import httpx
 
 import db
 from config import (ARBEITNOW_ON, ARBEITNOW_URL, ARBEITNOW_MAX_PAGES, NAV_FEED_BASE, NAV_FEED_TOKEN,
-                    NAV_FIRST_SYNC_DAYS, NAV_MAX_PAGES_PER_SYNC, CACHE_TTL_H, COUNTRIES, log)
+                    NAV_FIRST_SYNC_DAYS, NAV_MAX_PAGES_PER_SYNC, CACHE_TTL_H, COUNTRIES, TEST_PROFILE_IDS,
+                    log)
 from jobs import find_jobs_cached, clean_html, is_bad_email, pick_email, MAX_TITLES
 
 UA = {"User-Agent": "JobSimple-bot/1.0 (job search for candidates)"}
@@ -32,9 +35,26 @@ def _safe_url(u, fallback: str) -> str:
 
 
 # ------------------------------------------------------------------ profile settings
+def is_test(u: Optional[dict]) -> bool:
+    """New sources (Norway, Arbeitnow) are switched on only for test profiles (TEST_PROFILE_IDS)."""
+    return (u or {}).get("tg_id") in TEST_PROFILE_IDS
+
+
+def allowed_countries(u: Optional[dict]) -> list:
+    return list(COUNTRIES) if is_test(u) else ["de"]
+
+
 def countries(u: Optional[dict]) -> list:
     raw = ((u or {}).get("search_countries") or "de").split(",")
-    return [c for c in COUNTRIES if c in raw] or ["de"]
+    return [c for c in allowed_countries(u) if c in raw] or ["de"]
+
+
+async def norway_wanted() -> bool:
+    for pid in TEST_PROFILE_IDS:
+        u = await db.arun(db.get_user, pid)
+        if u and "no" in countries(u):
+            return True
+    return False
 
 
 def where_text(u: Optional[dict]) -> str:
@@ -229,8 +249,8 @@ async def nav_sync(ctx=None) -> dict:
         return {"skipped": "already running"}
     async with _sync_lock:
         try:
-            if not await db.arun(db.any_profile_in, "no"):
-                return {"skipped": "no profile searches Norway"}
+            if not await norway_wanted():
+                return {"skipped": "no test profile searches Norway"}
             return await _nav_sync()
         except Exception:
             log.exception("[nav] sync failed")
@@ -356,7 +376,7 @@ async def find_for_user(u: dict) -> list:
         except Exception as e:
             log.error("[sources] Bundesagentur search failed: %s", e)
             errors.append(e)
-    want_an = "de" in cs and ARBEITNOW_ON
+    want_an = "de" in cs and ARBEITNOW_ON and is_test(u)
     if want_an or "no" in cs:
         all_titles = titles + await titles_en(u)
         if want_an:

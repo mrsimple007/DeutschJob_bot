@@ -124,10 +124,6 @@ def nav_all() -> list:
         start += 1000
 
 
-def any_profile_in(country: str) -> bool:
-    r = sb.table(T_USERS).select("tg_id").like("search_countries", f"%{country}%").limit(1).execute()
-    return bool(r.data)
-
 
 # ------------------------------------------------------------------ applications
 def get_app(tg_id: int, refnr: str) -> Optional[dict]:
