@@ -1228,6 +1228,9 @@ async def make_draft(q, job: dict, uid: int):
     ref = job["refnr"]
     preview = (f"👤 {esc(db.profile_name(user))} · {LETTER_LANGS[letter['lang']]} letter\n"
                f"<b>{esc(letter['subject'])}</b>\n\n{esc(letter['body'])}")
+    if job.get("email") and letter.get("email"):
+        preview += f"\n\n✉️ <b>Email text</b> (the letter goes as a PDF)\n{esc(letter['email'])}"
+    preview = preview[:4000]
     if job.get("email"):
         kb = [[InlineKeyboardButton("✉️ Send to employer", callback_data=cb("send", ref, uid)),
                InlineKeyboardButton("🔄 Rewrite", callback_data=cb("regen", ref, uid)),

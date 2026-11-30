@@ -133,7 +133,8 @@ async def notify_queued(ctx, u, job, letter, send_after):
     text = (f"{who_tag(u)}🤖 <b>Auto-apply queued</b>\n{esc(job['title'])} · {esc(job['employer'])}\n"
             f"{job_line(job, letter)}\n"
             f"Not before {when} (Berlin). Sends only Mon-Fri {WORK_START}:00-{WORK_END}:00.\n\n"
-            f"<b>{esc(letter['subject'])}</b>\n\n{esc(letter['body'])}")
+            f"<b>{esc(letter['subject'])}</b>\n\n{esc(letter['body'])}"
+            + (f"\n\n✉️ <b>Email text</b>\n{esc(letter['email'])}" if letter.get("email") else ""))
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("✖ Cancel", callback_data=cb("cancel", job["refnr"], uid))]])
     try:
         await ctx.bot.send_message(db.chat_id(u), text[:4000], parse_mode="HTML", reply_markup=kb,

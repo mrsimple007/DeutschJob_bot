@@ -110,7 +110,9 @@ def send(user: dict, job: dict, letter: dict, files: list) -> tuple:
     if cv_mail and cv_mail.lower() != sender["user"].lower() and not user.get("track_replies"):
         msg["Reply-To"] = cv_mail
     msg["Subject"] = ("[TEST] " if DRY_RUN else "") + letter["subject"]
-    msg.set_content(letter["body"])
+    # The short email text goes with the letter PDF; without the PDF (or for older letters) the full letter is the body.
+    has_pdf = any(f[0].startswith(letters.file_word(letter, "letter")) for f in files)
+    msg.set_content(letter.get("email") if has_pdf and letter.get("email") else letter["body"])
     for filename, data, mime in files:
         maintype, _, subtype = mime.partition("/")
         msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)

@@ -2,6 +2,14 @@
 
 ## 2026-11-30
 
+### Changed (applications)
+- New cover-letter prompt: a specific opening, 2–3 requirements of the ad answered with real profile facts, a
+  register that fits the job and the candidate's German level, and a list of banned stock phrases. A check flags
+  stock phrases, wrong length, missing parts and numbers not found in the profile or the ad, then asks for one
+  rewrite.
+- The email is now a short personal message (40–90 words) with the cover letter attached as a PDF, instead of the
+  full letter twice. See `docs/changes/2026-11-30-letter-prompt.md`.
+
 ### Fixed (database connection)
 - `httpx.ReadError: [Errno 35] Resource temporarily unavailable` under parallel load: Supabase now uses one
   HTTP/1.1 connection pool shared safely by all threads, instead of supabase-py's single HTTP/2 connection.

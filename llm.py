@@ -1,5 +1,6 @@
 """Gemini: key pool, JSON calls, CV parsing, cover letters."""
 import json, re, tempfile, threading, time
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -216,31 +217,82 @@ def parse_cv_sync(path: Path, deadline_s: Optional[float] = None) -> dict:
 # ------------------------------------------------------------------ cover letter
 LETTER_LANGS = {"de": "🇩🇪 German", "en": "🇬🇧 English"}      # first = default
 
-_LETTER_RULES = {
-    "de": """Write a German cover letter (Anschreiben) for this job application.
-Return ONLY JSON: {{"subject": str, "body": str}}.
-Rules:
-- body starts with "Sehr geehrte Damen und Herren," and ends with "Mit freundlichen Grüßen" and the candidate's full name on the next line.
-- 170-230 words, formal, concrete. Connect 2-3 REAL skills or experiences from the profile to the job requirements.
-- Use ONLY facts from the candidate profile and the candidate note. Never invent employers, degrees, numbers, certificates,
-  language levels, a start date, or a move to Germany. Do not mention missing requirements.
-- The candidate note (if any) was written by the candidate. Work it in naturally where it fits (availability, relocation, etc.).
-- subject: "Bewerbung als <job title> (Referenznummer <refnr>)".
-""",
-    "en": """Write an English cover letter for this job application (the job ad may be in German; write in English anyway).
-Return ONLY JSON: {{"subject": str, "body": str}}.
-Rules:
-- body starts with "Dear Hiring Team," and ends with "Kind regards," and the candidate's full name on the next line.
-- 170-230 words, professional, concrete. Connect 2-3 REAL skills or experiences from the profile to the job requirements.
-- Use ONLY facts from the candidate profile and the candidate note. Never invent employers, degrees, numbers, certificates,
-  language levels, a start date, or a move to Germany. Do not mention missing requirements.
-- The candidate note (if any) was written by the candidate. Work it in naturally where it fits (availability, relocation, etc.).
-- Keep the job title exactly as written in the ad.
-- subject: "Application for <job title> (Reference number <refnr>)".
-""",
+# Per-language style. The prompt itself is in English (the model follows it best); the output is in `name`.
+_STYLE = {
+    "de": {
+        "name": "German",
+        "greet_generic": "Sehr geehrte Damen und Herren,",
+        "greet_named": '"Sehr geehrte Frau <Nachname>," or "Sehr geehrter Herr <Nachname>,"',
+        "close": "Mit freundlichen Grüßen",
+        "subject": '"Bewerbung als <job title>"',
+        "subject_ref": '"Bewerbung als <job title> – Referenznummer <refnr>"',
+        "banned": ["Hiermit bewerbe ich mich", "Mit großem Interesse", "hat mein Interesse geweckt",
+                   "hat mich sofort angesprochen", "mit Begeisterung", "leidenschaftlich", "dynamisch",
+                   "Teamplayer", "ideale Kandidat", "perfekt passen", "neue Herausforderung",
+                   "Ich bin überzeugt, dass", "bereichern", "einbringen zu dürfen", "Mehrwert"],
+        "attach": '"Mein Anschreiben und meinen Lebenslauf finden Sie im Anhang."',
+    },
+    "en": {
+        "name": "English",
+        "greet_generic": "Dear Hiring Team,",
+        "greet_named": '"Dear Ms <Surname>," or "Dear Mr <Surname>,"',
+        "close": "Kind regards,",
+        "subject": '"Application: <job title>"',
+        "subject_ref": '"Application: <job title> – reference <refnr>"',
+        "banned": ["I am writing to express", "I am excited to apply", "I am thrilled", "passionate", "dynamic",
+                   "fast-paced", "leverage", "synergy", "proven track record", "perfect fit", "great fit",
+                   "valuable asset", "hit the ground running", "go above and beyond", "esteemed", "delve",
+                   "I am confident that", "invaluable", "thrive"],
+        "attach": '"I have attached my cover letter and CV."',
+    },
 }
 
-LETTER_PROMPT = """{rules}
+LETTER_PROMPT = """You write job applications that read like a capable person wrote them carefully by hand, not like
+a template or an AI. Write in {lang_name}. The job is in {country}.
+
+Return ONLY JSON: {{"subject": str, "body": str, "email": str}}
+- "body": the cover letter (it is attached as a PDF).
+- "email": the short email text the application is sent with.
+- "subject": the email subject and the letter's subject line.
+
+FACTS (the only facts you may use)
+- Use only what is in CANDIDATE PROFILE, CANDIDATE NOTE and JOB. Never invent employers, projects, numbers, years,
+  degrees, certificates, tools, language levels, a start date, a visa or a move. If the profile is thin, write a
+  shorter letter. Never pad.
+- Do not mention requirements the candidate doesn't meet, and don't apologise for anything.
+- The candidate note was written by the candidate (availability, relocation, driving licence…). Use what fits.
+
+COVER LETTER ("body"), 150–230 words, 4 short paragraphs:
+1. Greeting: if the ad names a contact person with Frau/Herr/Ms/Mr, use {greet_named}. Otherwise
+   "{greet_generic}".
+2. Opening, 1–2 sentences: the role, and one concrete reason this job fits the candidate. Tie it to something
+   specific in the ad (a task, the product, the shift model, the location), not to praise of the company.
+3. Middle, 1–2 paragraphs: pick the 2–3 requirements the ad cares about most. Answer each with a real fact from the
+   profile (a task done, a skill used, years, training). Show, don't claim: "three years picking and packing with
+   a hand scanner" beats "I am reliable and hard-working".
+4. Practical details, only if known: availability, relocation or similar from the note. If the ad asks for the
+   language and the profile has a level, state the real level plainly.
+5. Close with one plain sentence asking for a conversation, then "{close}" and the candidate's full name on the
+   next line.
+
+EMAIL ("email"), 40–90 words: same greeting; which job (with the reference number if there is one); the single
+strongest fact for this job in one sentence; that the cover letter and CV are attached (e.g. {attach}); one short
+closing line; "{close}"; full name; then the phone number on the next line if the profile has one. Don't copy
+sentences from the letter.
+
+SUBJECT: {subject_rule} Drop gender tags such as (m/w/d), (w/m/d), (m/f/d) from the job title.
+
+HOW IT MUST SOUND
+- Plain, specific, warm and confident. Mix short and longer sentences. First person. No fluff.
+- Match the register to the job: simple, direct words for practical jobs; precise but not stiff for office or
+  technical jobs.
+- German letters: correct, polite German. If the candidate's German level is A1–B1, keep the sentences simple and
+  avoid heavy nominal style, so the letter matches how the candidate will speak at the interview.
+- Never use these phrases or close variants: {banned}.
+- No em dashes (—), no exclamation marks, no rhetorical questions, no bullet points, no bold, no emojis, no
+  placeholders like [Name].
+- Keep the job title as the ad writes it (without gender tags). Don't repeat the CV line by line.
+
 CANDIDATE PROFILE:
 {profile}
 
@@ -250,9 +302,43 @@ CANDIDATE NOTE:
 JOB:
 title: {title}
 employer: {employer}
-refnr: {refnr}
+reference number: {refnr}
 description: {description}
 """
+
+_COUNTRY = {"no": "Norway"}
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def _letter_issues(data: dict, lang: str, facts: str, name: str) -> list:
+    """Problems a reader would notice: stock phrases, length, missing parts, numbers not in the facts."""
+    st, issues = _STYLE[lang], []
+    body, email, subject = (str(data.get(k) or "") for k in ("body", "email", "subject"))
+    if not body or not email or not subject:
+        return ["body, email and subject must all be filled"]
+    both = f"{body}\n{email}"
+    low = both.lower()
+    hits = [p for p in st["banned"] if p.lower() in low]
+    if hits:
+        issues.append("uses banned phrases: " + ", ".join(hits))
+    if "—" in both or "!" in both:
+        issues.append("uses an em dash or an exclamation mark")
+    if "[" in both and "]" in both:
+        issues.append("contains a placeholder in square brackets")
+    wb, we = len(body.split()), len(email.split())
+    if not 130 <= wb <= 260:
+        issues.append(f"cover letter has {wb} words; it must have 150-230")
+    if not 30 <= we <= 110:
+        issues.append(f"email has {we} words; it must have 40-90")
+    if st["close"].rstrip(",").lower() not in body.lower():
+        issues.append(f'cover letter must end with "{st["close"]}" and the full name')
+    if name and name.split()[0].lower() not in body[-120:].lower():
+        issues.append("the candidate's name is missing under the closing")
+    fact_nums = set(_NUM_RE.findall(facts))
+    invented = sorted({n for n in _NUM_RE.findall(both) if n not in fact_nums and len(n) < 5})
+    if invented:
+        issues.append("uses numbers that are not in the facts: " + ", ".join(invented))
+    return issues
 
 
 def letter_lang(u: Optional[dict]) -> str:
@@ -275,24 +361,52 @@ def translate_titles_sync(titles: list, deadline_s: Optional[float] = None) -> l
 
 def write_letter_sync(profile: dict, job: dict, note: Optional[str] = None,
                       deadline_s: Optional[float] = None, lang: str = "de") -> dict:
+    """Cover letter + short email text. Checked for stock phrases, length and invented numbers; one rewrite with
+    the list of problems when something is off and there is time left."""
     lang = lang if lang in LETTER_LANGS else "de"
-    rules = _LETTER_RULES[lang]
-    if job.get("country") == "no":                  # Norway: English letters, no "move to Germany"
-        lang, rules = "en", _LETTER_RULES["en"].replace("a move to Germany", "a move to Norway").replace(
-            " (the job ad may be in German; write in English anyway)", "")
+    if job.get("country") == "no":                  # Norway: English letters
+        lang = "en"
+    st = _STYLE[lang]
     # Only Bundesagentur jobs have a reference number an employer knows; other sources have internal ids.
-    refnr = job["refnr"] if not job.get("source") else "none"
+    refnr = job["refnr"] if not job.get("source") else ""
+    profile_json = json.dumps(profile, ensure_ascii=False)
+    description = (job["description"] or "")[:3000]
     prompt = LETTER_PROMPT.format(
-        rules=rules + '- If refnr is "none", leave the reference number part out of the subject.\n',
-        profile=json.dumps(profile, ensure_ascii=False),
-        note=(note or "none"),
-        title=job["title"], employer=job["employer"], refnr=refnr,
-        description=(job["description"] or "")[:3000],
+        lang_name=st["name"], country=_COUNTRY.get(job.get("country"), "Germany"),
+        greet_named=st["greet_named"], greet_generic=st["greet_generic"], close=st["close"], attach=st["attach"],
+        subject_rule=(f"exactly {st['subject_ref']}." if refnr else f"exactly {st['subject']}."),
+        banned="; ".join(f'"{b}"' for b in st["banned"]),
+        profile=profile_json, note=(note or "none"),
+        title=job["title"], employer=job["employer"], refnr=refnr or "none", description=description,
     )
-    data = gemini_json(prompt, label="cover-letter", deadline_s=deadline_s)
+    facts = " ".join([profile_json, note or "", job["title"], job["employer"], refnr, description,
+                      datetime.now().strftime("%d.%m.%Y %Y")])
+    name = str(profile.get("full_name") or "")
+    t0 = time.time()
+    data = _as_dict(gemini_json(prompt, label="cover-letter", deadline_s=deadline_s))
+    issues = _letter_issues(data, lang, facts, name)
+    left = None if deadline_s is None else deadline_s - (time.time() - t0)
+    if issues and (left is None or left > 30):
+        log.info("[letter] %s: rewriting once (%s)", job["refnr"], "; ".join(issues))
+        retry = (prompt + "\nYOUR PREVIOUS DRAFT:\n" + json.dumps(data, ensure_ascii=False)
+                 + "\n\nFix these problems and return the full JSON again:\n- " + "\n- ".join(issues))
+        try:
+            again = _as_dict(gemini_json(retry, label="cover-letter-fix", deadline_s=left))
+            complete = all(again.get(k) for k in ("subject", "body", "email"))
+            if complete and len(_letter_issues(again, lang, facts, name)) < len(issues):
+                data = again
+        except Exception:
+            log.warning("[letter] %s: rewrite failed, keeping the first draft", job["refnr"], exc_info=True)
+    if not data.get("body") or not data.get("subject"):
+        raise ValueError("Gemini returned an incomplete letter")
+    return {"subject": str(data["subject"]).strip(), "body": str(data["body"]).strip(),
+            "email": str(data.get("email") or "").strip(), "lang": lang}
+
+
+def _as_dict(data) -> dict:
     if isinstance(data, list) and data:
         data = data[0]
-    return {"subject": str(data["subject"]), "body": str(data["body"]), "lang": lang}
+    return data if isinstance(data, dict) else {}
 
 
 def letter_docx(uid: int, job: dict, letter: dict) -> Path:
