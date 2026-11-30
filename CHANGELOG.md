@@ -2,6 +2,11 @@
 
 ## 2026-11-30
 
+### Fixed (database connection)
+- `httpx.ReadError: [Errno 35] Resource temporarily unavailable` under parallel load: Supabase now uses one
+  HTTP/1.1 connection pool shared safely by all threads, instead of supabase-py's single HTTP/2 connection.
+  See `docs/changes/2026-11-30-supabase-http1.md`.
+
 ### Changed (deeper German search)
 - Bundesagentur search looks much deeper: up to 400 hits per title and a pool of up to 1,000 jobs (was 200), with
   the profile's titles mixed evenly before the cap (before, the first one or two titles filled all 200 places).

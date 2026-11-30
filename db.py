@@ -4,11 +4,20 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import httpx
 from supabase import create_client, Client
+from supabase.lib.client_options import SyncClientOptions
 
 from config import SUPABASE_URL, SUPABASE_KEY, TZ
 
-sb: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+# One HTTP/1.1 connection pool for the database and storage, shared by all threads (`arun`). supabase-py's default
+# client uses a single HTTP/2 connection, which is not safe to share between threads; under parallel calls it fails
+# with httpx.ReadError "[Errno 35] Resource temporarily unavailable". Requests carry full URLs and auth headers, so
+# the client needs no base_url. Timeouts: CV/attachment uploads (up to 10 MB) get 60 s to write.
+_http = httpx.Client(http2=False, follow_redirects=True,
+                     timeout=httpx.Timeout(30.0, connect=10.0, write=60.0),
+                     limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
+sb: Client = create_client(SUPABASE_URL, SUPABASE_KEY, options=SyncClientOptions(httpx_client=_http))
 
 T_USERS = "deutschjob_users"
 T_JOBS = "deutschjob_jobs"
