@@ -47,6 +47,13 @@ def _sess(ctx) -> dict:
     return ctx.user_data.get("vx") or {}
 
 
+def _applicant(s: dict) -> str:
+    """Applicant's name as entered for the form; the bot profile's name until it is answered."""
+    a = s.get("a") or {}
+    name = " ".join(x for x in (a.get("given"), a.get("surname")) if x)
+    return name or s.get("name") or ""
+
+
 async def _send(update: Update, text: str, kb=None):
     return await update.effective_message.reply_text(text[:4000], parse_mode="HTML", reply_markup=kb,
                                                      disable_web_page_preview=True)
@@ -113,7 +120,7 @@ def _q_text(s: dict, q: S.Q, note: str = "") -> str:
     old = (s.get("a") or {}).get(q.key)
     how = {"country": "Type the country name.", "date": "Send the date as DD.MM.YYYY.",
            "list": "Tap an option.", "yesno": "Tap Yes or No.", "count": "Tap a number."}.get(q.kind, "Send the answer.")
-    t = (f"🛂 <b>{esc(q.sec)}</b> · {done}/{total} · 👤 {esc(s.get('name'))}\n\n<b>{esc(q.label)}</b>\n"
+    t = (f"🛂 <b>{esc(q.sec)}</b> · {done}/{total} · 👤 {esc(_applicant(s))}\n\n<b>{esc(q.label)}</b>\n"
          f"{how}" + (f"\n<i>{esc(q.hint)}</i>" if q.hint else ""))
     if old not in (None, ""):
         t += f"\nCurrent answer: <code>{esc(old)}</code>"
@@ -318,7 +325,7 @@ async def review(update: Update, ctx):
             lines.append(f"\n<b>{esc(section)}</b>")
             sec = section
         lines.append(f"{'🤖' if key in ai else '•'} {esc(label)}: <code>{esc(shown)}</code>")
-    head = f"📋 <b>Review</b> · {S.VISA_TYPES[s['visa']]['label']} · 👤 {esc(s.get('name'))} · {done}/{total}\n"
+    head = f"📋 <b>Review</b> · {S.VISA_TYPES[s['visa']]['label']} · 👤 {esc(_applicant(s))} · {done}/{total}\n"
     if ai & {q.key for q in S.applicable(s["visa"], a)}:
         head += "🤖 = read by the AI: compare with the passport and documents.\n"
     notes = []
@@ -398,7 +405,7 @@ async def do_fill(update: Update, ctx):
         except Exception:
             pass
     await msg.reply_document(res["pdf"], filename=f"VIDEX_{surname}_{stamp}.pdf",
-                             caption=(f"✅ VIDEX form for {s.get('name')}.\nCheck every page, print it, sign it and "
+                             caption=(f"✅ VIDEX form for {_applicant(s)}.\nCheck every page, print it, sign it and "
                                       "bring it to your appointment with your documents. Nothing was sent to the "
                                       "embassy.")[:1000])
     if res.get("save"):

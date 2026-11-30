@@ -2,6 +2,10 @@
 
 ## 2026-11-30
 
+### Fixed
+- `/videx`: the PDF caption, review and question headers show the applicant's name from the form answers
+  (first names + surname), not the bot profile's name.
+
 ### Added
 - `/videx`: **Language course** visa (purpose "Sprachkurs", language school as reference, blocked account).
   Its trip, school, funding and German address answers are stored separately from Skilled worker.
