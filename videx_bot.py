@@ -7,9 +7,9 @@ import asyncio, html, json
 from datetime import datetime
 
 from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup
-from telegram.ext import ContextTypes
+from telegram.ext import ContextTypes, ApplicationHandlerStop
 
-import crypto, db
+import crypto, db, llm
 import videx_spec as S
 from db import arun
 from config import TZ, log
@@ -18,6 +18,8 @@ from handlers import current_pid
 esc = lambda x: html.escape(str(x if x is not None else ""))
 PAGE = 12                                   # list buttons per page
 _fill_lock = asyncio.Lock()                 # one Chromium at a time (memory)
+MAX_FILES, MAX_FILE_MB, MAX_TEXT = 8, 10, 30_000   # auto-fill inbox limits (held in memory only)
+AI_WAIT_S = 150                             # max seconds the user waits for the AI extraction
 
 
 # ------------------------------------------------------------------ storage
@@ -73,9 +75,12 @@ def _q_kb(s: dict, q: S.Q, qi: int, lists: dict, page: int = 0, extra_rows=None)
     rows = list(extra_rows or [])
     a = s.get("a") or {}
     sug = [x for x in (q.prefill(s.get("profile"), a) if q.prefill else []) if x]
+    ai = (s.get("aisug") or {}).get(q.key)          # AI value marked "unsure": offered, never stored silently
+    if ai and ai not in sug:
+        sug.insert(0, ai)
     s["sug"] = []
     for x in sug[:2]:
-        if q.kind == "country":
+        if q.kind in ("country", "list"):
             rows.append([B(f"✅ {S.label_of(q, x, lists)}", callback_data=f"vx:a:{qi}:{x}")])
         elif q.kind in ("text", "phone", "email", "date"):
             s["sug"].append(x)
@@ -112,6 +117,11 @@ def _q_text(s: dict, q: S.Q, note: str = "") -> str:
          f"{how}" + (f"\n<i>{esc(q.hint)}</i>" if q.hint else ""))
     if old not in (None, ""):
         t += f"\nCurrent answer: <code>{esc(old)}</code>"
+    if q.key in (s.get("aisug") or {}):
+        t += "\n🤖 The AI wasn't sure about this one: check the suggestion before tapping it."
+    bad = (s.get("aibad") or {}).get(q.key)
+    if bad:
+        t += f"\n🤖 The AI read <code>{esc(bad[0])}</code>, but it isn't valid: {esc(bad[1])}"
     return (f"⚠️ {esc(note)}\n\n" if note else "") + t
 
 
@@ -138,6 +148,10 @@ async def advance(update: Update, ctx):
 async def store(update: Update, ctx, q: S.Q, value: str):
     s = _sess(ctx)
     s["a"][q.key] = value
+    for k in ("aisug", "aibad"):
+        (s.get(k) or {}).pop(q.key, None)
+    if q.key in s.get("ai", ()):
+        s["ai"].remove(q.key)                       # now confirmed by the user
     if q.key not in s.setdefault("hist", []):
         s["hist"].append(q.key)
     await arun(save_answers, s["pid"], s["a"])
@@ -157,8 +171,137 @@ async def start_visa(update: Update, ctx, visa: str):
                            "profile": (u or {}).get("profile") or {}, "name": db.profile_name(u), "cur": None}
     s = _sess(ctx)
     done, total = S.progress(visa, s["a"])
-    if done:
-        await _send(update, f"Using your saved answers: {done}/{total} already filled.")
+    await _send(update,
+                (f"Saved answers for this profile: {done}/{total} already filled.\n\n" if done else "")
+                + "How do you want to fill the form?\n\n"
+                "🤖 <b>Auto</b>: send everything you have in one go (notes in any language, a photo of the passport "
+                "data page, the school letter…). The AI drafts the answers, I check them with VIDEX's rules and ask "
+                "only what's missing.\n✍️ <b>Questions</b>: I ask one question at a time.",
+                InlineKeyboardMarkup([[B("🤖 Auto from text + photos", callback_data="vx:auto")],
+                                      [B("✍️ Answer questions", callback_data="vx:man")]]))
+
+
+# ------------------------------------------------------------------ AI auto-fill
+def _inbox_line(s: dict) -> str:
+    ib = s.get("inbox") or {}
+    return f"📥 {len(ib.get('texts', []))} message(s), {len(ib.get('files', []))} file(s)"
+
+
+_GO_KB = InlineKeyboardMarkup([[B("🧠 Analyse now", callback_data="vx:go"), B("✖ Stop", callback_data="vx:x")]])
+
+
+async def start_collect(update: Update, ctx):
+    s = _sess(ctx)
+    s.update(mode="collect", cur=None, inbox={"texts": [], "files": []})
+    await _send(update,
+                "🤖 <b>Send me everything now</b>, as many messages as you like:\n"
+                "• a photo or scan of the passport data page (with the two code lines at the bottom);\n"
+                "• notes in any language: birth place, marital status, parents (names, birth dates, places), "
+                "profession, home address, phone, email, school name and address, course dates, address in Germany, "
+                "earlier stays in Germany…;\n"
+                "• the school's enrolment letter, if you have it (photo or PDF).\n\n"
+                "Then tap <b>🧠 Analyse now</b>.\n\n"
+                "<i>The files go to Google's Gemini AI for reading (free tier: Google may use them to improve its "
+                "products). They are kept in memory only until the analysis and not stored by the bot.</i>\n"
+                "The questions about criminal record, deportation and disease are always asked separately.",
+                _GO_KB)
+
+
+async def _collect_ack(update: Update, s: dict):
+    await _send(update, _inbox_line(s) + ". Send more, or tap 🧠 Analyse now.", _GO_KB)
+
+
+async def on_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Photos/files for VIDEX auto-fill. Runs before the CV/attachment handlers and only takes over (stops them)
+    while an auto-fill session is collecting; otherwise it does nothing."""
+    s = _sess(ctx)
+    if not s or s.get("mode") != "collect":
+        return
+    m = update.effective_message
+    files = s["inbox"]["files"]
+    if m.photo:
+        obj, mime = m.photo[-1], "image/jpeg"
+    elif m.document and ((m.document.mime_type or "").startswith("image/") or m.document.mime_type == "application/pdf"):
+        obj, mime = m.document, m.document.mime_type
+    else:
+        await _send(update, "Please send photos, images or PDF files.", _GO_KB)
+        raise ApplicationHandlerStop
+    if len(files) >= MAX_FILES:
+        await _send(update, f"That's the maximum of {MAX_FILES} files. Tap 🧠 Analyse now.", _GO_KB)
+        raise ApplicationHandlerStop
+    if (obj.file_size or 0) > MAX_FILE_MB * 1024 * 1024:
+        await _send(update, f"That file is too large (max {MAX_FILE_MB} MB).", _GO_KB)
+        raise ApplicationHandlerStop
+    try:
+        data = bytes(await (await obj.get_file()).download_as_bytearray())
+    except Exception:
+        log.warning("[videx] profile %s: could not download a file from Telegram", s["pid"], exc_info=True)
+        await _send(update, "I couldn't download that file. Please send it again.", _GO_KB)
+        raise ApplicationHandlerStop
+    files.append((mime, data))
+    if m.caption:
+        s["inbox"]["texts"].append(m.caption)
+    await _collect_ack(update, s)
+    raise ApplicationHandlerStop
+
+
+async def analyse(update: Update, ctx):
+    s = _sess(ctx)
+    ib = s.get("inbox") or {}
+    if not ib.get("texts") and not ib.get("files"):
+        return await _send(update, "Nothing received yet. Send notes or a passport photo first.", _GO_KB)
+    visa = s["visa"]
+    rules, lists = await _lists(visa)
+    parts = [S.ai_prompt(visa, lists)]
+    if ib["texts"]:
+        parts.append("APPLICANT NOTES:\n" + "\n\n".join(ib["texts"]))
+    parts += [llm.gtypes.Part.from_bytes(data=d, mime_type=mime) for mime, d in ib["files"]]
+    s["mode"] = "busy"                              # a second tap on Analyse is ignored meanwhile
+    wait = await _send(update, "🧠 Reading your information… this can take up to a minute.")
+    log.info("[videx] profile %s: AI extraction from %s text(s), %s file(s)", s["pid"], len(ib["texts"]),
+             len(ib["files"]))
+    try:
+        data = await asyncio.to_thread(llm.gemini_json, parts, "videx-extract", AI_WAIT_S)
+    except llm.GeminiBusy:
+        s["mode"] = "collect"
+        log.warning("[videx] profile %s: Gemini busy during extraction", s["pid"])
+        return await _send(update, "⏳ Google's AI (Gemini) is overloaded right now. Your messages are kept: tap "
+                                   "🧠 Analyse now again in a few minutes.", _GO_KB)
+    except Exception:
+        s["mode"] = "collect"
+        log.warning("[videx] profile %s: AI extraction failed", s["pid"], exc_info=True)
+        return await _send(update, "The AI couldn't read this. Tap 🧠 Analyse now to retry, or ✖ Stop and answer "
+                                   "the questions instead.", _GO_KB)
+    finally:
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+    if isinstance(data, list) and data:
+        data = data[0]
+    data = data if isinstance(data, dict) else {}
+    raw = data.get("answers") if isinstance(data.get("answers"), dict) else {}
+    unsure = {k for k in (data.get("unsure") or []) if isinstance(k, str)}
+    clean, bad = S.ai_accept(visa, raw, rules, lists)
+    sure = {k: v for k, v in clean.items() if k not in unsure}
+    s["aisug"] = {k: v for k, v in clean.items() if k in unsure and v != ""}
+    s["aibad"] = bad
+    s["a"].update(sure)
+    s["ai"] = sorted(set(s.get("ai") or []) | set(sure))
+    s.update(mode=None, inbox=None)                 # drop the photos from memory
+    await arun(save_answers, s["pid"], s["a"])
+    log.info("[videx] profile %s: AI filled %s answer(s), %s unsure, %s invalid (keys: %s)", s["pid"], len(sure),
+             len(s["aisug"]), len(bad), ",".join(sorted(sure)))
+    done, total = S.progress(visa, s["a"])
+    lines = [f"🤖 Filled <b>{len(sure)}</b> answers from your information ({done}/{total} done)."]
+    if s["aisug"]:
+        lines.append(f"🤔 {len(s['aisug'])} were hard to read: I'll ask them with the AI's reading as a suggestion.")
+    if bad:
+        lines.append(f"⚠️ {len(bad)} didn't pass VIDEX's rules, so I'll ask them again.")
+    lines.append(f"I'll now ask the {total - done} remaining question(s)"
+                 + (", including the declarations, which I always ask you." if "crim" not in s["a"] else "."))
+    lines.append("Answers marked 🤖 in the review came from the AI: compare them with the passport.")
+    await _send(update, "\n".join(lines))
     await advance(update, ctx)
 
 
@@ -169,12 +312,15 @@ async def review(update: Update, ctx):
     a = s["a"]
     done, total = S.progress(s["visa"], a)
     lines, sec = [], None
-    for section, label, shown in S.summary_rows(s["visa"], a, lists):
+    ai = set(s.get("ai") or [])
+    for section, label, shown, key in S.summary_rows(s["visa"], a, lists):
         if section != sec:
             lines.append(f"\n<b>{esc(section)}</b>")
             sec = section
-        lines.append(f"• {esc(label)}: <code>{esc(shown)}</code>")
+        lines.append(f"{'🤖' if key in ai else '•'} {esc(label)}: <code>{esc(shown)}</code>")
     head = f"📋 <b>Review</b> · {S.VISA_TYPES[s['visa']]['label']} · 👤 {esc(s.get('name'))} · {done}/{total}\n"
+    if ai & {q.key for q in S.applicable(s["visa"], a)}:
+        head += "🤖 = read by the AI: compare with the passport and documents.\n"
     notes = []
     if S._int(a.get("kids")) > S.MAX_KIDS:
         notes.append("You have more than one child: the web form has one child row, so add the others by hand "
@@ -215,7 +361,7 @@ def field_label(visa: str, fid: str) -> str:
 
 def answer_sheet(visa: str, a: dict, lists: dict) -> bytes:
     lines, sec = [f"VIDEX answers · {S.VISA_TYPES[visa]['label']}", f"Form: {S.FORMS[S.form_of(visa)]['url']}", ""], None
-    for section, label, shown in S.summary_rows(visa, a, lists):
+    for section, label, shown, _ in S.summary_rows(visa, a, lists):
         if section != sec:
             lines += ["", section.upper()]
             sec = section
@@ -286,6 +432,13 @@ async def _report_failure(msg, visa, a, lists, text, problems, shot):
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Free-text answer to the open VIDEX question. Ignores text when no question is open."""
     s = _sess(ctx)
+    if s and s.get("mode") == "collect":
+        t = update.effective_message.text or ""
+        ib = s["inbox"]
+        if sum(map(len, ib["texts"])) + len(t) > MAX_TEXT:
+            return await _send(update, "That's enough text. Tap 🧠 Analyse now.", _GO_KB)
+        ib["texts"].append(t)
+        return await _collect_ack(update, s)
     if not s or not s.get("cur"):
         return
     visa = s["visa"]
@@ -320,7 +473,7 @@ async def on_videx(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if act == "t":
         visa = parts[2]
         if not S.VISA_TYPES.get(visa, {}).get("ready"):
-            return await cq.answer("This visa type comes next. Skilled worker is ready now.", show_alert=True)
+            return await cq.answer("This visa type comes next. Skilled worker and Language course are ready now.", show_alert=True)
         await cq.answer()
         return await start_visa(update, ctx, visa)
     if act == "forget":
@@ -423,3 +576,12 @@ async def on_videx(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await ask(update, ctx, q)
     if act == "f":
         return await do_fill(update, ctx)
+    if act == "auto":
+        return await start_collect(update, ctx)
+    if act == "man":
+        s.update(mode=None, inbox=None)
+        return await advance(update, ctx)
+    if act == "go":
+        if s.get("mode") != "collect":
+            return
+        return await analyse(update, ctx)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-30
+
+### Added
+- `/videx`: **Language course** visa (purpose "Sprachkurs", language school as reference, blocked account).
+  Its trip, school, funding and German address answers are stored separately from Skilled worker.
+  See `docs/changes/2026-11-30-videx-language-course.md`.
+- List questions can show a suggested answer button.
+- `/videx` **🤖 Auto** mode: send notes and passport/school photos, Gemini drafts the answers, the bot validates
+  them and asks only what's missing. Declarations are always asked. See `docs/changes/2026-11-30-videx-ai-autofill.md`
+  and `docs/adr/0002-videx-ai-extraction.md`.
+
 ## 2026-11-29
 
 ### Added

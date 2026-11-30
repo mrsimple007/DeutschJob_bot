@@ -18,6 +18,7 @@ FORMS = {
 }
 VISA_TYPES = {
     "skilled":   {"label": "💼 Skilled worker (national D visa)", "form": "national", "ready": True},
+    "language":  {"label": "🗣 Language course (national D visa)", "form": "national", "ready": True},
     "jobseeker": {"label": "🔎 Job seeker / Chancenkarte", "ready": False},
     "study":     {"label": "🎓 Study / training", "ready": False},
     "schengen":  {"label": "✈️ Schengen short stay", "ready": False},
@@ -244,20 +245,36 @@ def _national_common() -> list:
     return qs
 
 
-def _skilled() -> list:
+# Answers are one dict per profile, shared by all visa types. Personal, passport, earlier-stay and declaration
+# answers are shared; trip dates, the reference (employer / school), funding and the German address differ per
+# visa, so the language course uses its own keys (prefix "lc_"). Skilled worker keeps its original keys.
+_LONG = {
+    "skilled": dict(p="", purpose="Erwerbstätigkeit", sec="Employer", who="Employer", org="Employer in Germany",
+                    field=None, funds="EIGENES GEHALT AUS ARBEITSVERTRAG",
+                    until_hint="Contract end as DD.MM.YYYY, or short text, max 10 characters, e.g. UNBEFR."),
+    "language": dict(p="lc_", purpose="Sprachkurs", sec="Language school", who="School",
+                     org="Language school in Germany", field="10", funds="SPERRKONTO",
+                     until_hint="Course end as DD.MM.YYYY (max 10 characters)"),
+}
+
+
+def _long_stay(visa: str) -> list:
+    v = _LONG[visa]
+    k = v["p"]
+    sec, who = v["sec"], v["who"]
     qs = _national_common()
     R = "reisedaten"
+    qs.append(Q("_purpose", "Purpose of stay", "fixed", f"{R}.dvisumAufenthaltszweck", sec="Trip",
+                value=v["purpose"], fill="s"))
+    if visa == "skilled":
+        qs.append(Q("job_de", "Job you will do in Germany", "text", f"{R}.dvisumErwerbstaetigkeit", sec="Trip",
+                    prefill=lambda p, a: [((p or {}).get("job_titles") or [""])[0]] if (p or {}).get("job_titles") else [],
+                    hint="As in your employment contract, e.g. SOFTWAREENTWICKLER"))
     qs += [
-        Q("_purpose", "Purpose of stay", "fixed", f"{R}.dvisumAufenthaltszweck", sec="Trip", value="Erwerbstätigkeit",
-          fill="s"),
-        Q("job_de", "Job you will do in Germany", "text", f"{R}.dvisumErwerbstaetigkeit", sec="Trip",
-          prefill=lambda p, a: [((p or {}).get("job_titles") or [""])[0]] if (p or {}).get("job_titles") else [],
-          hint="As in your employment contract, e.g. SOFTWAREENTWICKLER"),
-        Q("arrival", "Planned entry date", "date", "visumdaten.gueltigkeit.von", sec="Trip", date_rule="future",
-          hint="DD.MM.YYYY"),
-        Q("until", "Planned stay until (approx.)", "text", "visumdaten.gueltigkeit.bisUngefaehr", sec="Trip", max=10,
-          meta="visumdaten.gueltigkeit.bisUngefaehr.value",
-          hint="Contract end as DD.MM.YYYY, or short text, max 10 characters, e.g. UNBEFR."),
+        Q(f"{k}arrival", "Planned entry date", "date", "visumdaten.gueltigkeit.von", sec="Trip", date_rule="future",
+          hint="DD.MM.YYYY" + (" (shortly before the course starts)" if k else "")),
+        Q(f"{k}until", "Planned stay until (approx.)", "text", "visumdaten.gueltigkeit.bisUngefaehr", sec="Trip", max=10,
+          meta="visumdaten.gueltigkeit.bisUngefaehr.value", hint=v["until_hint"]),
         Q("stays", "How many earlier stays in Germany? (up to 3 newest)", "count", "fruehereReisen.aufenthalteVorhanden",
           sec="Trip", choices=[(str(i), str(i)) for i in range(4)], fill="stays"),
     ]
@@ -270,44 +287,46 @@ def _skilled() -> list:
                  date_rule="past", hint="DD.MM.YYYY"),
                Q(f"stay{i}_where", f"Earlier stay {i + 1}: where (city)", "text", f"{F}.ort", sec="Trip", when=w)]
     O, C = "referenz.organisation", "referenz.ansprechpartner"
+    reg = f"{k}org_reg"
     qs += [
-        Q("_ref", "Reference type", "fixed", "referenz.referenzArt", sec="Employer", value="3", fill="s"),
-        Q("org_name", "Employer in Germany: company name", "text", f"{O}.name", sec="Employer"),
-        Q("org_city", "Employer: city", "text", f"{O}.sitz", sec="Employer"),
-        Q("org_country", "Employer: country", "country", f"{O}.land", sec="Employer", prefill=_const("DEU")),
-        Q("org_field", "Employer: field of activity", "list", f"{O}.wirkungsbereich", sec="Employer",
-          lst="organisation_wirkungsbereich"),
-        Q("org_reg", "Employer: register type", "list", f"{O}.registerName", sec="Employer",
+        Q("_ref", "Reference type", "fixed", "referenz.referenzArt", sec=sec, value="3", fill="s"),
+        Q(f"{k}org_name", f"{v['org']}: name", "text", f"{O}.name", sec=sec),
+        Q(f"{k}org_city", f"{who}: city", "text", f"{O}.sitz", sec=sec),
+        Q(f"{k}org_country", f"{who}: country", "country", f"{O}.land", sec=sec, prefill=_const("DEU")),
+        Q(f"{k}org_field", f"{who}: field of activity", "list", f"{O}.wirkungsbereich", sec=sec,
+          lst="organisation_wirkungsbereich", prefill=_const(v["field"]) if v["field"] else None),
+        Q(reg, f"{who}: register type", "list", f"{O}.registerName", sec=sec,
           lst="organisation_register", opt=True, hint="Usually Handelsregister for a GmbH. Skip if unknown."),
-        Q("org_reg_city", "Employer: register court city", "text", f"{O}.registerOrt", sec="Employer", opt=True,
-          when=lambda a: bool(a.get("org_reg"))),
-        Q("org_reg_no", "Employer: register number", "text", f"{O}.registerNummer", sec="Employer", opt=True,
-          when=lambda a: bool(a.get("org_reg")), hint="e.g. HRB 123456"),
-        Q("ct_surname", "Employer contact person: surname", "text", f"{C}.familienname", sec="Employer"),
-        Q("ct_given", "Employer contact person: first name(s)", "text", f"{C}.vorname", sec="Employer"),
-        Q("ct_street", "Employer address: street", "text", f"{C}.anschrift.strasse", sec="Employer"),
-        Q("ct_house", "Employer address: house number", "text", f"{C}.anschrift.hausnummer", sec="Employer"),
-        Q("ct_zip", "Employer address: postal code", "text", f"{C}.anschrift.plz", sec="Employer"),
-        Q("ct_city", "Employer address: city", "text", f"{C}.anschrift.ort", sec="Employer",
-          prefill=_same("org_city")),
-        Q("ct_country", "Employer address: country", "country", f"{C}.anschrift.land", sec="Employer",
+        Q(f"{k}org_reg_city", f"{who}: register court city", "text", f"{O}.registerOrt", sec=sec, opt=True,
+          when=lambda a: bool(a.get(reg))),
+        Q(f"{k}org_reg_no", f"{who}: register number", "text", f"{O}.registerNummer", sec=sec, opt=True,
+          when=lambda a: bool(a.get(reg)), hint="e.g. HRB 123456"),
+        Q(f"{k}ct_surname", f"{who} contact person: surname", "text", f"{C}.familienname", sec=sec),
+        Q(f"{k}ct_given", f"{who} contact person: first name(s)", "text", f"{C}.vorname", sec=sec),
+        Q(f"{k}ct_street", f"{who} address: street", "text", f"{C}.anschrift.strasse", sec=sec),
+        Q(f"{k}ct_house", f"{who} address: house number", "text", f"{C}.anschrift.hausnummer", sec=sec),
+        Q(f"{k}ct_zip", f"{who} address: postal code", "text", f"{C}.anschrift.plz", sec=sec),
+        Q(f"{k}ct_city", f"{who} address: city", "text", f"{C}.anschrift.ort", sec=sec,
+          prefill=_same(f"{k}org_city")),
+        Q(f"{k}ct_country", f"{who} address: country", "country", f"{C}.anschrift.land", sec=sec,
           prefill=_const("DEU")),
-        Q("ct_phone", "Employer contact: phone", "phone", f"{C}.kontaktdaten.telefon", sec="Employer",
+        Q(f"{k}ct_phone", f"{who} contact: phone", "phone", f"{C}.kontaktdaten.telefon", sec=sec,
           hint="e.g. +49 30 1234567"),
-        Q("ct_email", "Employer contact: email", "email", f"{C}.kontaktdaten.email", sec="Employer", opt=True),
+        Q(f"{k}ct_email", f"{who} contact: email", "email", f"{C}.kontaktdaten.email", sec=sec, opt=True),
         # ---- funding + stay
-        Q("funds", "How will you pay your living costs in Germany?", "text", f"{R}.lebensunterhalt.sonstigesText",
-          sec="Stay", prefill=_const("EIGENES GEHALT AUS ARBEITSVERTRAG")),
+        Q(f"{k}funds", "How will you pay your living costs in Germany?", "text", f"{R}.lebensunterhalt.sonstigesText",
+          sec="Stay", prefill=_const(v["funds"]),
+          hint="Blocked account: SPERRKONTO" if k else None),
         Q("_obligation", "Formal declaration of commitment", "fixed", "referenz.foermlicheVerpflichtungserklaerung",
           sec="Stay", value="n", fill="radio"),
-        Q("de_street", "Address in Germany: street (if known)", "text", "zusatzangaben.aufenthaltStrasse", sec="Stay",
-          opt=True),
-        Q("de_house", "Address in Germany: house number (if known)", "text", "zusatzangaben.aufenthaltHausnummer",
-          sec="Stay", opt=True, when=lambda a: bool(a.get("de_street"))),
-        Q("de_zip", "Address in Germany: postal code (5 digits)", "text", "zusatzangaben.aufenthaltPlz", sec="Stay",
-          prefill=_same("ct_zip")),
-        Q("de_city", "Address in Germany: city", "text", "zusatzangaben.aufenthaltOrt", sec="Stay",
-          prefill=_same("ct_city")),
+        Q(f"{k}de_street", "Address in Germany: street (if known)", "text", "zusatzangaben.aufenthaltStrasse",
+          sec="Stay", opt=True),
+        Q(f"{k}de_house", "Address in Germany: house number (if known)", "text", "zusatzangaben.aufenthaltHausnummer",
+          sec="Stay", opt=True, when=lambda a: bool(a.get(f"{k}de_street"))),
+        Q(f"{k}de_zip", "Address in Germany: postal code (5 digits)", "text", "zusatzangaben.aufenthaltPlz", sec="Stay",
+          prefill=_same(f"{k}ct_zip")),
+        Q(f"{k}de_city", "Address in Germany: city", "text", "zusatzangaben.aufenthaltOrt", sec="Stay",
+          prefill=_same(f"{k}ct_city")),
         Q("keep_home", "Will you keep a home outside Germany?", "yesno", "antragsteller.personendaten.wohnortImAusland",
           sec="Stay", choices=YESNO, fill="flag"),
         Q("keep_home_where", "Where is that home?", "text", "antragsteller.personendaten.wohnortImAuslandOrt",
@@ -343,7 +362,7 @@ def _skilled() -> list:
     return qs
 
 
-_QS = {"skilled": _skilled()}
+_QS = {"skilled": _long_stay("skilled"), "language": _long_stay("language")}
 
 
 def questions(visa: str) -> list:
@@ -558,5 +577,84 @@ def actions(visa: str, a: dict) -> list:
 
 
 def summary_rows(visa: str, a: dict, lists: dict) -> list:
-    """[(section, label, shown value)] for the review and the answer sheet."""
-    return [(q.sec, q.label, label_of(q, a.get(q.key), lists)) for q in applicable(visa, a)]
+    """[(section, label, shown value, key)] for the review and the answer sheet."""
+    return [(q.sec, q.label, label_of(q, a.get(q.key), lists), q.key) for q in applicable(visa, a)]
+
+
+# ------------------------------------------------------------------ AI auto-fill (draft answers from text + photos)
+# Declarations are legal statements by the applicant: never taken from the AI, always asked with buttons.
+NEVER_AI = {"crim", "crim_when", "crim_why", "crim_what", "crim_de", "expelled", "expelled_info", "disease",
+            "disease_info"}
+
+AI_PROMPT = """You extract answers for the official German national visa application form (VIDEX) from what the
+applicant sent: free notes in any language (Russian, Uzbek, English, German) and photos or scans (passport data page,
+ID card, school enrolment letter, accommodation, and similar).
+Return ONLY JSON: {"answers": {"<key>": "<value>"}, "unsure": ["<key>", ...]}
+
+Rules:
+- Use only facts that are in the input. Never guess, never invent, never fill a field from general knowledge.
+  Leave a key out when the input does not give it.
+- Dates: DD.MM.YYYY.
+- The applicant's names: exactly the Latin spelling printed in the passport (use the MRZ lines if readable).
+  Other names, places and addresses: Latin letters; transliterate Cyrillic.
+- Passport number, birth date, expiry date, sex and nationality: prefer the passport MRZ when it is readable.
+- type "country": ISO 3166-1 alpha-3 code, e.g. UZB, KAZ, DEU, RUS.
+- types "list", "yesno", "count": exactly one of the option keys shown for that field (yes = y, no = n).
+- type "phone": with the country code, e.g. +998 90 123 45 67.
+- An OPTIONAL field may be "" only when the input clearly says there is nothing (e.g. no other birth name).
+- "unsure": keys whose source was hard to read, ambiguous or contradictory.
+Today is {today}.
+
+Fields (key | type | question | hint | options):
+{fields}"""
+
+
+def ai_prompt(visa: str, lists: dict) -> str:
+    lines = []
+    for q in questions(visa):
+        if q.kind == "fixed" or q.key in NEVER_AI:
+            continue
+        row = f"{q.key} | {q.kind}{' (optional)' if q.opt else ''} | {q.label} | {q.hint or ''}"
+        if q.kind in ("list", "yesno", "count"):
+            row += " | " + "; ".join(f"{k}={lab}" for k, lab in list_items(q, lists))
+        lines.append(row)
+    return AI_PROMPT.replace("{today}", date.today().strftime("%d.%m.%Y")).replace("{fields}", "\n".join(lines))
+
+
+def ai_accept(visa: str, raw: dict, rules: dict, lists: dict) -> tuple:
+    """Validate AI answers with the same rules as typed answers.
+    Returns (clean {key: value}, bad {key: (raw value, reason)}). Unknown keys and declarations are dropped."""
+    clean, bad = {}, {}
+    for q in questions(visa):
+        if q.kind == "fixed" or q.key in NEVER_AI or q.key not in (raw or {}):
+            continue
+        v = raw[q.key]
+        if v is None or isinstance(v, (dict, list)):
+            continue
+        v = str(v).strip()
+        if v == "":
+            if q.opt:
+                clean[q.key] = ""
+            continue
+        if q.kind in ("list", "yesno", "count"):
+            items = list_items(q, lists)
+            if v not in {k for k, _ in items}:
+                hit = [k for k, lab in items if lab.lower() == v.lower()]
+                if len(hit) != 1:
+                    bad[q.key] = (v, "not one of the options")
+                    continue
+                v = hit[0]
+            clean[q.key] = v
+        elif q.kind == "country":
+            hits = match_country(v, lists)
+            if len(hits) == 1:
+                clean[q.key] = hits[0]
+            else:
+                bad[q.key] = (v, "country not recognised")
+        else:
+            ok, out = check(q, v, rules)
+            if ok:
+                clean[q.key] = out
+            else:
+                bad[q.key] = (v, out)
+    return clean, bad

@@ -233,7 +233,11 @@ Not connected to job search. `/videx` asks the questions of the official visa ap
 bring to the appointment) and the **VIDEX save file** (re-import via "Daten importieren"). Nothing is submitted
 to an embassy.
 
-- Ready: **Skilled worker** (national D visa, purpose "Erwerbstätigkeit"). Job seeker, study and Schengen come next.
+- Ready: **Skilled worker** (national D visa, purpose "Erwerbstätigkeit") and **Language course** (national D visa, purpose "Sprachkurs", living costs by blocked account). Job seeker, study and Schengen come next.
+- Two ways to answer: **🤖 Auto**, where you send notes and photos/PDFs (passport, school letter) and Gemini drafts
+  the answers, then the bot asks only the missing, unclear and invalid ones; or **✍️ Questions**, one at a time.
+  The declarations (criminal record, deportation, disease) are always asked, never taken from the AI. AI answers
+  are marked 🤖 in the review.
 - Answers are validated with VIDEX's own live rules (UPPERCASE Latin, DD.MM.YYYY, lengths) before filling.
   Cyrillic is transliterated, phone `+` becomes `00`.
 - Answers are stored **encrypted** (`videx_enc`, Fernet with `ENCRYPTION_KEY`) per profile, reused next time,

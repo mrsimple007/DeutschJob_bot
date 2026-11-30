@@ -52,6 +52,8 @@ def main():
     app.add_handler(CallbackQueryHandler(
         h.on_button, pattern=r"^(apply|skip|send|regen|cancel|done|autoconsent|delete):"))
 
+    # ---- /videx auto-fill takes photos/files first while it is collecting (group -1, stops the CV handlers)
+    app.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, videx_bot.on_media), group=-1)
     # ---- CV upload
     app.add_handler(MessageHandler(filters.Document.ALL, h.on_document))
     app.add_handler(MessageHandler(filters.PHOTO, h.on_photo))
