@@ -2,6 +2,14 @@
 
 ## 2026-11-30
 
+### Changed (deeper German search)
+- Bundesagentur search looks much deeper: up to 400 hits per title and a pool of up to 1,000 jobs (was 200), with
+  the profile's titles mixed evenly before the cap (before, the first one or two titles filled all 200 places).
+- Job details are fetched once and reused from `deutschjob_jobs`; only new jobs cost a request. A failed detail
+  fetch is not stored, so it is retried. The search cache holds reference numbers only.
+- Auto mode checks the 30-day employer cooldown with one query per scan instead of one per job.
+  See `docs/changes/2026-11-30-deeper-ba-search.md`.
+
 ### Added (job sources)
 - **Norway** (NAV Arbeidsplassen feed, English-language ads only) and **Arbeitnow** (Germany, link-only) next to
   the Bundesagentur. Per-profile countries in 📍 Location. Norway letters are always English.

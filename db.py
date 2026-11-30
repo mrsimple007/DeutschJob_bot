@@ -61,12 +61,20 @@ _TRANSIENT = ("score", "matched_skills", "german_warning")
 
 
 def upsert_jobs(jobs: list) -> None:
-    if not jobs:
-        return
     rows = [{"refnr": j["refnr"],
              "data": {k: v for k, v in j.items() if k not in _TRANSIENT},
              "fetched_at": now_iso()} for j in jobs]
-    sb.table(T_JOBS).upsert(rows, on_conflict="refnr").execute()
+    for i in range(0, len(rows), 100):                  # keep each request small
+        sb.table(T_JOBS).upsert(rows[i:i + 100], on_conflict="refnr").execute()
+
+
+def get_jobs(refnrs: list) -> dict:
+    """{refnr: job} for the stored ones among refnrs."""
+    out = {}
+    for i in range(0, len(refnrs), 150):                # keep the request URL short
+        r = sb.table(T_JOBS).select("refnr,data").in_("refnr", refnrs[i:i + 150]).execute()
+        out.update({x["refnr"]: x["data"] for x in r.data})
+    return out
 
 
 def get_job(refnr: str) -> Optional[dict]:
@@ -174,11 +182,12 @@ def known_refnrs(tg_id: int) -> list:
     return [x["refnr"] for x in r.data]
 
 
-def employer_recent(tg_id: int, ekey: str, days: int) -> bool:
+def recent_employers(tg_id: int, days: int) -> set:
+    """employer_keys this profile applied to in the last `days` days (one query instead of one per job)."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    r = (sb.table(T_APPS).select("id", count="exact").eq("tg_id", tg_id).eq("employer_key", ekey)
-         .in_("status", list(ACTIVE)).gte("created_at", cutoff).limit(1).execute())
-    return (r.count or 0) > 0
+    r = (sb.table(T_APPS).select("employer_key").eq("tg_id", tg_id).in_("status", list(ACTIVE))
+         .gte("created_at", cutoff).limit(5000).execute())
+    return {x["employer_key"] for x in r.data if x.get("employer_key")}
 
 
 def count_auto_today(tg_id: int) -> int:

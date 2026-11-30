@@ -272,6 +272,10 @@ Notes:
 - The API is unofficial and can change without notice.
 - English job titles return almost nothing. The CV prompt asks for short German titles as they appear in German job ads (for example "Disponent", "Logistikmitarbeiter"). If a title finds nothing, the code retries with single keywords.
 - Contact emails are found by scanning the details response with a regex. Only a minority of listings contain one, because most employers use their own application portal.
+- Depth: up to 8 pages × 50 hits per title (6 titles), mixed evenly, capped at 1,000 unique jobs per search. About
+  a quarter of them have an email (measured 272 of 1,000 for six common titles). Details are fetched once per job
+  and reused from `deutschjob_jobs`. The first deep scan for a new set of titles takes about 30 s; later ones a
+  few seconds.
 
 Avoid scraping LinkedIn, Indeed, StepStone or XING. It violates their terms and gets blocked.
 

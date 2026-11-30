@@ -1,5 +1,6 @@
 """Bundesagentur API client, email extraction, cached search."""
 import asyncio, base64, html, json, re
+from itertools import zip_longest
 
 import httpx
 
@@ -10,10 +11,11 @@ from config import (BA_BASE, BA_HEADERS, SEARCH_PATHS, DETAIL_PATHS, EMAIL_RE,
 # ------------------------------------------------------------------ settings
 MAX_TITLES = 6          # job titles searched per scan
 PAGE_SIZE = 50          # results per API page
-MAX_PAGES = 3           # pages per title (3 x 50 = up to 150 hits per title)
-MAX_JOBS = 200          # unique jobs kept for the detail fetch
+MAX_PAGES = 8           # pages per title (8 x 50 = up to 400 hits per title)
+MAX_JOBS = 1000         # unique jobs kept per search (titles mixed evenly); details are fetched once per job
+DESC_MAX = 4000         # description chars kept (letters use 3000)
 DETAIL_CONCURRENCY = 8  # parallel detail requests
-CACHE_VERSION = "v2"    # bump to invalidate old cached results
+CACHE_VERSION = "v3"    # bump to invalidate old cached results
 
 # ------------------------------------------------------------------ email filtering
 BAD_LOCAL = ("noreply", "no-reply", "donotreply", "do-not-reply", "datenschutz", "privacy",
@@ -100,7 +102,8 @@ async def ba_search(client: httpx.AsyncClient, what: str, where,
     raise RuntimeError(f"Bundesagentur search failed for '{what}': {last}")
 
 
-async def ba_details(client: httpx.AsyncClient, refnr: str) -> dict:
+async def ba_details(client: httpx.AsyncClient, refnr: str):
+    """Job details, or None when every endpoint failed (then the job is not stored and retried next scan)."""
     enc = base64.b64encode(refnr.encode()).decode()
     for tmpl in DETAIL_PATHS:
         path = tmpl.format(enc)
@@ -111,7 +114,7 @@ async def ba_details(client: httpx.AsyncClient, refnr: str) -> dict:
             log.warning("[ba] details %s -> HTTP %d", refnr, r.status_code)
         except Exception as e:
             log.warning("[ba] details %s failed: %r", refnr, e)
-    return {}
+    return None
 
 
 def _first(d: dict, *keys, default=""):
@@ -159,13 +162,14 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
             results = await asyncio.gather(
                 *[search_with_fallback(client, t, where) for t in titles], return_exceptions=True
             )
-        hits, errors = [], []
+        per_title, errors = [], []
         for t, res in zip(titles, results):
             if isinstance(res, Exception):
                 log.error("[ba] search '%s' failed: %s", t, res)
                 errors.append(str(res))
             else:
-                hits.extend(res)
+                per_title.append(res)
+        hits = [h for group in zip_longest(*per_title) for h in group if h]   # mix titles evenly before the cap
         if not hits and errors:
             raise RuntimeError(errors[0])
 
@@ -177,7 +181,10 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
                 h["_ref"] = ref
                 base.append(h)
         base = base[:limit]
-        log.info("[jobs] %d unique jobs, fetching details", len(base))
+        stored = {r: j for r, j in (await db.arun(db.get_jobs, [h["_ref"] for h in base])).items()
+                  if j.get("_d")}               # details fetched successfully in an earlier scan
+        todo = [h for h in base if h["_ref"] not in stored]
+        log.info("[jobs] %d unique jobs: %d known, fetching details for %d new", len(base), len(stored), len(todo))
 
         sem = asyncio.Semaphore(DETAIL_CONCURRENCY)
 
@@ -185,12 +192,16 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
             async with sem:
                 return await ba_details(client, h["_ref"])
 
-        with step(f"fetch details for {len(base)} jobs"):
-            details = await asyncio.gather(*[_det(h) for h in base])
+        with step(f"fetch details for {len(todo)} jobs"):
+            details = dict(zip([h["_ref"] for h in todo], await asyncio.gather(*[_det(h) for h in todo])))
 
-    jobs = []
-    for h, d in zip(base, details):
-        email = pick_email(json.dumps(d, ensure_ascii=False))
+    jobs, new = [], []
+    for h in base:
+        if h["_ref"] in stored:
+            jobs.append(stored[h["_ref"]])
+            continue
+        d = details.get(h["_ref"])
+        email = pick_email(json.dumps(d, ensure_ascii=False)) if d else None
         # v6: stellenlokationen[0].adresse.ort   (v4: arbeitsort.ort)
         place = ""
         locs = h.get("stellenlokationen")
@@ -199,28 +210,37 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
         elif isinstance(h.get("arbeitsort"), dict):
             place = h["arbeitsort"].get("ort", "")
         ref = h["_ref"]
-        jobs.append({
+        job = {
             "refnr": ref,
             "title": _first(h, "stellenangebotsTitel", "titel", "beruf", default="?"),
             "employer": _first(h, "firma", "arbeitgeber", "arbeitgeberName", default="?"),
             "place": place,
-            "description": clean_html(_first(d, "stellenangebotsBeschreibung", "stellenbeschreibung", default="")),
+            "description": clean_html(_first(d or {}, "stellenangebotsBeschreibung", "stellenbeschreibung",
+                                             default=""))[:DESC_MAX],
             "email": email,
             "url": h.get("externeUrl") or f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}",
-        })
-    log.info("[jobs] %d jobs ready, %d with email", len(jobs), sum(1 for j in jobs if j["email"]))
+        }
+        jobs.append(job)
+        if d is not None:                       # failed detail fetch: not stored, so it's retried next scan
+            job["_d"] = 1
+            new.append(job)
+    await db.arun(db.upsert_jobs, new)
+    log.info("[jobs] %d jobs ready, %d with email (%d newly fetched)", len(jobs),
+             sum(1 for j in jobs if j["email"]), len(new))
     return jobs
 
 
 async def find_jobs_cached(titles: list, where) -> list:
-    """Shared 3h cache keyed by location + sorted titles. Also stores jobs for button lookups."""
+    """Shared 3h cache keyed by location + sorted titles. The cache holds only the reference numbers (in result
+    order); the jobs themselves live in the jobs table (also used for button lookups)."""
     key = f"{CACHE_VERSION}|{where or 'DE'}|{'|'.join(sorted(t.lower() for t in titles[:MAX_TITLES]))}"
-    jobs = await db.arun(db.get_cache, key, CACHE_TTL_H)
-    if jobs is not None:
+    refs = await db.arun(db.get_cache, key, CACHE_TTL_H)
+    if refs is not None:
+        stored = await db.arun(db.get_jobs, refs)
+        jobs = [stored[r] for r in refs if r in stored]
         log.info("[jobs] cache hit for %s (%d jobs)", key, len(jobs))
-    else:
-        jobs = await find_jobs(titles, where)
-        if jobs:
-            await db.arun(db.put_cache, key, jobs)
-    await db.arun(db.upsert_jobs, jobs)
+        return jobs
+    jobs = await find_jobs(titles, where)
+    if jobs:
+        await db.arun(db.put_cache, key, [j["refnr"] for j in jobs])
     return jobs

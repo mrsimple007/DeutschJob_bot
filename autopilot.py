@@ -97,10 +97,12 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
 
     log.info("[auto] user %s funnel: %s", uid, st)
 
+    recent = await arun(db.recent_employers, uid, EMPLOYER_COOLDOWN_DAYS)
     for job in cands:
         if remaining <= 0:
             break
-        if await arun(db.employer_recent, uid, db.employer_key(job["employer"]), EMPLOYER_COOLDOWN_DAYS):
+        ekey = db.employer_key(job["employer"])
+        if ekey in recent:
             st["cooldown"] += 1
             continue
         try:
@@ -116,6 +118,7 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
         if not row:
             continue
         remaining -= 1
+        recent.add(ekey)                        # one application per employer per scan, too
         st["queued"] += 1
         st["by"][job.get("country") or "de"]["queued"] += 1
         queued_refs.append(job["refnr"])
