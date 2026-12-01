@@ -18,6 +18,15 @@
 - Config: `WEBAPP_URL`, `PORT` / `WEBAPP_PORT`. Dependency: `aiohttp` (already installed with the bot's other
   packages; now listed).
 
+## Update: drag and drop, delete saved answers
+- Upload area is a drop zone: drag photos / PDFs onto it (or anywhere on the page) or tap to choose. Files show as
+  a compact list (icon, name, size, ✕), never as image previews. Checked in the page before upload: type (by
+  MIME or extension), 10 MB each, 8 files, 40 MB total, duplicates skipped. Files without a MIME type (some HEIC /
+  PDF on phones) get it from the extension.
+- "Saved data" card with **🗑 Delete saved answers** (Telegram confirm dialog): `POST /videx/api/forget` deletes
+  `videx_enc` of the profile, the 🤖 marks, and ends an open chat /videx session of that profile.
+- Startup log `[videx-app] off: WEBAPP_URL is not set | not an https:// URL` when the app is off.
+
 ## Security
 - Telegram `initData` HMAC check (bot token from env), max age 24 h, on every API call; profile ownership
   (`tg_id == owner` or `owner_id == owner`) on every call (object-level access).

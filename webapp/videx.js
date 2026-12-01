@@ -14,7 +14,13 @@ const T = {
     upload_title: "1. Upload your documents",
     upload_text: "Passport data page (with the two code lines at the bottom), school or employer letter, "
       + "and anything else you have. Photos or PDF.",
-    pick_files: "📎 Choose photos or PDF files", notes_ph: "Notes in any language: birth place, marital status, "
+    pick_files: "📎 Choose photos or PDF files", drop_here: "Drop files here or tap to choose",
+    drop_types: "Photos or PDF · up to 8 files, 10 MB each", files_n: "{n} of {max} files", remove: "Remove",
+    data_title: "Saved data", data_text: "Your answers are stored encrypted for this profile so you don't have to "
+      + "type them again. Delete them here at any time.",
+    delete_saved: "🗑 Delete saved answers", confirm_delete: "Delete all saved VIDEX answers of this profile? This cannot be undone.",
+    deleted: "Saved answers deleted.",
+    notes_ph: "Notes in any language: birth place, marital status, "
       + "parents (names, birth dates, places), home address, phone, email, school, course dates, address in Germany…",
     analyse: "🧠 Read with AI", analysing: "Reading your documents… this can take up to a minute.",
     privacy: "The files go to Google's Gemini AI for reading and are not stored by the bot.",
@@ -42,7 +48,13 @@ const T = {
     upload_title: "1. Hujjatlaringizni yuklang",
     upload_text: "Pasportning ma’lumotlar sahifasi (pastidagi ikki qator kod bilan), maktab yoki ish beruvchi xati "
       + "va boshqa hujjatlar. Rasm yoki PDF.",
-    pick_files: "📎 Rasm yoki PDF fayllarni tanlang", notes_ph: "Istalgan tilda izoh: tug‘ilgan joy, oilaviy holat, "
+    pick_files: "📎 Rasm yoki PDF fayllarni tanlang", drop_here: "Fayllarni shu yerga tashlang yoki tanlash uchun bosing",
+    drop_types: "Rasm yoki PDF · 8 tagacha fayl, har biri 10 MB gacha", files_n: "{n} / {max} fayl", remove: "O‘chirish",
+    data_title: "Saqlangan ma’lumotlar", data_text: "Javoblaringiz qayta yozmasligingiz uchun shu profil uchun "
+      + "shifrlangan holda saqlanadi. Ularni istalgan vaqtda shu yerda o‘chirishingiz mumkin.",
+    delete_saved: "🗑 Saqlangan javoblarni o‘chirish", confirm_delete: "Shu profilning barcha saqlangan VIDEX javoblari o‘chirilsinmi? Buni qaytarib bo‘lmaydi.",
+    deleted: "Saqlangan javoblar o‘chirildi.",
+    notes_ph: "Istalgan tilda izoh: tug‘ilgan joy, oilaviy holat, "
       + "ota-ona (ism, tug‘ilgan sana va joy), uy manzili, telefon, email, maktab, kurs sanalari, Germaniyadagi manzil…",
     analyse: "🧠 AI bilan o‘qish", analysing: "Hujjatlaringiz o‘qilmoqda… bu bir daqiqagacha davom etishi mumkin.",
     privacy: "Fayllar o‘qish uchun Google Gemini AI ga yuboriladi va bot ularni saqlamaydi.",
@@ -194,26 +206,88 @@ function render() {
     el("label", { class: "filter" },
       el("input", { type: "checkbox", checked: st.onlyMissing, onchange: e => { st.onlyMissing = e.target.checked; render(); } }),
       t("only_missing")),
-    sections);
+    sections, renderDanger());
   if (focused) { const f = document.querySelector(`[data-key="${CSS.escape(focused)}"]`); if (f) f.focus(); }
 }
 
+/* ---------------------------------------------------------------- files: drop or pick, shown as a list of names */
+const MAX_FILES = 8, MAX_MB = 10, MAX_TOTAL_MB = 40;
+const OK_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
+const OK_EXT = /\.(jpe?g|png|webp|heic|heif|pdf)$/i;
+const fmtSize = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+
+function addFiles(list) {
+  const problems = new Set();
+  for (const f of list) {
+    if (!(OK_TYPES.includes((f.type || "").toLowerCase()) || OK_EXT.test(f.name))) { problems.add(t("err_type")); continue; }
+    if (f.size > MAX_MB * 1048576) { problems.add(t("err_size")); continue; }
+    if (st.files.some(x => x.name === f.name && x.size === f.size)) continue;           // same file twice
+    if (st.files.length >= MAX_FILES) { problems.add(t("err_count")); break; }
+    if (st.files.reduce((s, x) => s + x.size, 0) + f.size > MAX_TOTAL_MB * 1048576) { problems.add(t("err_total")); break; }
+    st.files.push(f);
+  }
+  renderFiles();
+  if (problems.size) { haptic("error"); alertMsg([...problems].join("\n")); }
+}
+
+function renderFiles() {
+  const ul = document.getElementById("files");
+  if (!ul) return;
+  ul.replaceChildren(...st.files.map((f, i) =>
+    el("li", {},
+      el("span", { class: "fname", text: `${/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name) ? "📄" : "🖼"} ${f.name}` }),
+      el("span", { class: "fsize", text: fmtSize(f.size) }),
+      el("button", { class: "link", text: "✕", "aria-label": t("remove"),
+                     onclick: () => { st.files.splice(i, 1); renderFiles(); } }))));
+  const c = document.getElementById("files-count");
+  if (c) c.textContent = st.files.length ? t("files_n", { n: st.files.length, max: MAX_FILES }) : "";
+}
+
 function renderUpload() {
-  const list = el("ul", { class: "files" }, st.files.map((f, i) =>
-    el("li", {}, el("span", { text: `📄 ${f.name}` }),
-      el("button", { class: "link", text: "✕", "aria-label": "remove", onclick: () => { st.files.splice(i, 1); render(); } }))));
+  const input = el("input", { type: "file", multiple: true, accept: "image/*,application/pdf",
+    onchange: e => { addFiles(e.target.files); e.target.value = ""; } });
+  const zone = el("label", { class: "drop" }, input,
+    el("div", { class: "drop-icon", text: "📥" }), el("div", { text: t("drop_here") }),
+    el("div", { class: "small muted", text: t("drop_types") }));
+  let depth = 0;                                      // dragenter/leave fire for child elements too
+  zone.addEventListener("dragenter", e => { e.preventDefault(); depth++; zone.classList.add("over"); });
+  zone.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  zone.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; zone.classList.remove("over"); } });
+  zone.addEventListener("drop", e => { e.preventDefault(); e.stopPropagation(); depth = 0; zone.classList.remove("over"); addFiles(e.dataTransfer.files); });
   const notes = el("textarea", { id: "notes", placeholder: t("notes_ph"), maxlength: "30000" });
   notes.value = st.notes || "";
   notes.addEventListener("input", () => { st.notes = notes.value; });
-  const input = el("input", { type: "file", multiple: true, accept: "image/*,application/pdf",
-    onchange: e => { for (const f of e.target.files) if (st.files.length < 8) st.files.push(f); render(); } });
   const res = st.result ? el("div", { class: "banner", text: t("result", st.result) }) : null;
-  return el("div", { class: "card" },
+  const card = el("div", { class: "card" },
     el("h2", { text: t("upload_title") }), el("p", { class: "muted small", text: t("upload_text") }),
-    el("label", { class: "drop" }, input, t("pick_files")), list, notes,
+    zone, el("div", { id: "files-count", class: "small muted mt" }), el("ul", { id: "files", class: "files" }), notes,
     el("button", { class: "full mt", text: t("analyse"), onclick: analyse }),
     el("p", { class: "muted small", text: t("privacy") }), res);
+  setTimeout(renderFiles, 0);
+  return card;
 }
+
+function renderDanger() {
+  return el("div", { class: "card" },
+    el("h2", { text: t("data_title") }), el("p", { class: "muted small", text: t("data_text") }),
+    el("button", { class: "danger full", text: t("delete_saved"), onclick: forget }));
+}
+
+async function forget() {
+  const go = await new Promise(res => (tg.showConfirm ? tg.showConfirm(t("confirm_delete"), res) : res(confirm(t("confirm_delete")))));
+  if (!go) return;
+  try {
+    await postJSON("forget", {});
+    haptic("success");
+    Object.assign(st, { result: null, errors: {}, drafts: {}, files: [], notes: "" });
+    alertMsg(t("deleted"));
+    await openVisa(st.visa);
+  } catch (e) { alertMsg(e.message); }
+}
+
+/* a file dropped outside the zone must not make the webview open it */
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
 
 function renderQuestion(q) {
   const missing = !q.answered;
@@ -289,7 +363,12 @@ async function analyse() {
   const fd = new FormData();
   fd.append("visa", st.visa);
   fd.append("notes", notes);
-  for (const f of st.files) fd.append("file", f, f.name);
+  for (const f of st.files) {                        // some phones send HEIC/PDF without a type: set it from the name
+    const ext = (f.name.match(/\.(\w+)$/) || [])[1] || "";
+    const type = f.type || { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+                             heic: "image/heic", heif: "image/heif", pdf: "application/pdf" }[ext.toLowerCase()] || "";
+    fd.append("file", type === f.type ? f : new Blob([f], { type }), f.name);
+  }
   overlay(t("analysing"));
   try {
     const s = await api("analyse", { method: "POST", body: fd });

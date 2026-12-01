@@ -8,7 +8,7 @@ import autopilot
 import replies
 import sources
 from config import (TELEGRAM_TOKEN, SCAN_INTERVAL_S, SEND_INTERVAL_S, DIGEST_HOUR, TZ,
-                    REPLY_CHECK_INTERVAL_S, NAV_SYNC_INTERVAL_S, WEBAPP_ON, log)
+                    REPLY_CHECK_INTERVAL_S, NAV_SYNC_INTERVAL_S, WEBAPP_ON, WEBAPP_URL, log)
 
 
 async def post_init(app):
@@ -16,6 +16,8 @@ async def post_init(app):
     if WEBAPP_ON:                                    # VIDEX mini app (needs a public HTTPS WEBAPP_URL)
         import videx_web
         await videx_web.start(app)
+    else:
+        log.info("[videx-app] off: WEBAPP_URL is %s", "not set" if not WEBAPP_URL else "not an https:// URL")
 
 
 async def post_shutdown(app):

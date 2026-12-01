@@ -9,6 +9,8 @@
   profile ownership checks, upload limits. See `docs/changes/2026-12-01-videx-mini-app.md` and
   `docs/adr/0005-videx-mini-app.md`.
 - Env: `WEBAPP_URL`, `PORT` / `WEBAPP_PORT`. Dependency: `aiohttp` (listed).
+- Mini app: drag and drop files (shown as a list of names and sizes, no previews) and **🗑 Delete saved answers**.
+  The bot logs why the app is off when `WEBAPP_URL` is missing or not https.
 
 ### Changed (interface)
 - /start shows a short hello, the main commands and the account's profiles (each opens its card). Everything else

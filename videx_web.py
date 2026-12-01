@@ -326,6 +326,22 @@ async def api_fill(request):
     return web.json_response({"started": True})
 
 
+async def api_forget(request):
+    """Deletes all saved VIDEX answers of this profile (same as "Forget saved visa answers" in the chat)."""
+    owner, p = await _auth(request)
+    pid = p["tg_id"]
+    if pid in _busy:
+        return _err(429, "busy")
+    await arun(db.set_videx_enc, pid, None)
+    _meta.pop(pid, None)
+    ptb = request.app.get("ptb")
+    ud = (ptb.user_data.get(owner) if ptb else None) or {}
+    if (ud.get("vx") or {}).get("pid") == pid:
+        ud.pop("vx", None)                           # end an open chat session so it can't save the old answers
+    log.info("[videx-app] profile %s: saved answers deleted", pid)
+    return web.json_response({"ok": True})
+
+
 async def api_forget_ai(request):
     """Clears the 🤖 marks (after the user checked everything)."""
     owner, p = await _auth(request)
@@ -365,6 +381,7 @@ def make_app(ptb=None) -> web.Application:
     app.router.add_post("/videx/api/analyse", api_analyse)
     app.router.add_post("/videx/api/fill", api_fill)
     app.router.add_post("/videx/api/forget_ai", api_forget_ai)
+    app.router.add_post("/videx/api/forget", api_forget)
     app.router.add_get("/healthz", _health)
     return app
 
