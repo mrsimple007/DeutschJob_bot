@@ -27,6 +27,25 @@
   `videx_enc` of the profile, the 🤖 marks, and ends an open chat /videx session of that profile.
 - Startup log `[videx-app] off: WEBAPP_URL is not set | not an https:// URL` when the app is off.
 
+## Update 2: fixes from the first real test
+- **Questions were not shown** (bug since the first version): the sections list was passed to `replaceChildren`
+  as one array, which the browser turned into text. Fixed (spread). Found with a headless-browser test.
+- **Drop did not work** in Telegram's webview: the real file input now covers the drop zone (invisible), so a
+  dropped file is taken by the browser itself; JS drag events only add the highlight. Files dropped elsewhere on
+  the page are added too.
+- **No file count limit** in the page. The page shrinks photos (long side 2000 px, JPEG) before upload; the server
+  sends the files to Gemini in parts of ≤ 12 MB (Gemini's inline limit is ~20 MB) and merges them: notes go with
+  the first part, a value read differently from two documents becomes a suggestion to check. Server abuse caps:
+  60 files, 20 MB per file, 120 MB per upload.
+- **Scan runs in the background** (`POST /api/analyse` returns at once, the page polls `GET /api/scan` and shows
+  "part i of n"). If the page is closed or reloaded, the scan finishes and the reopened page shows the result.
+  The app asks before closing while a scan runs (`enableClosingConfirmation`) and swipe-down-to-close is off
+  (`disableVerticalSwipes`).
+- **Result view**: a "Scan result" card lists what the AI filled (label: value) and what is missing; each line
+  jumps to its field. AI-filled fields have an orange edge, missing ones red.
+- **3. Finish**: 💾 *Save answers (JSON)* (`POST /api/export`, the JSON file with sections, questions, keys and
+  values is sent to the chat) and 📄 *Create PDF* (or "N answers left", which jumps to the first missing one).
+
 ## Security
 - Telegram `initData` HMAC check (bot token from env), max age 24 h, on every API call; profile ownership
   (`tg_id == owner` or `owner_id == owner`) on every call (object-level access).

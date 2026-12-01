@@ -21,15 +21,21 @@ from config import WEBAPP_PORT, WEBAPP_URL, log
 
 STATIC = Path(__file__).resolve().parent / "webapp"
 INIT_MAX_AGE_S = 24 * 3600                   # initData older than this is refused
-MAX_FILES, MAX_FILE_MB, MAX_TOTAL_MB = V.MAX_FILES, V.MAX_FILE_MB, 40
+# No visible file count limit. MAX_FILES is only an abuse guard; the page shrinks photos before upload.
+MAX_FILES, MAX_FILE_MB, MAX_TOTAL_MB = 60, 20, 120
+BATCH_MB = 12                                # raw bytes per Gemini request (inline limit ~20 MB after base64)
 MAX_TEXT = V.MAX_TEXT
 ANALYSES_PER_DAY = 15                        # per profile (Gemini quota and cost guard)
+JOB_KEEP_S = 3600                            # finished scan results are kept this long for a reopened page
 MIMES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"}
 
 # AI marks per profile, in memory only: {pid: {"ai": set(keys), "sug": {key: value}, "bad": {key: (raw, why)}}}
 _meta: dict = defaultdict(lambda: {"ai": set(), "sug": {}, "bad": {}})
 _busy: set = set()                           # profiles with an analysis or fill running
 _quota: dict = {}                            # pid -> (yyyy-mm-dd, count)
+# AI scan per profile, run in the background so a closed or reloaded page loses nothing:
+# {pid: {"status": "running" | "done" | "error", "step": int, "steps": int, "result": {...}, "error": str, "t": time}}
+_jobs: dict = {}
 _runner = None
 
 
@@ -123,8 +129,10 @@ async def _state(p: dict, visa: str, with_countries: bool = False) -> dict:
         by_sec[q.sec]["questions"].append(_question(q, a, lists, m))
     done, total = S.progress(visa, a)
     name = " ".join(x for x in (a.get("given"), a.get("surname")) if x) or db.profile_name(p)
+    job = _jobs.get(pid)
     out = {"visa": visa, "visa_label": S.VISA_TYPES[visa]["label"], "applicant": name, "done": done, "total": total,
-           "sections": sections, "busy": pid in _busy, "ui": p.get("ui_lang") or "en"}
+           "sections": sections, "busy": pid in _busy, "ui": p.get("ui_lang") or "en",
+           "job": {k: job[k] for k in ("status", "step", "steps", "result", "error") if k in job} if job else None}
     if with_countries:
         out["countries"] = [[k, en] for k, de, en in lists.get("land") or []]
     return out
@@ -220,17 +228,95 @@ async def api_answer(request):
     return web.json_response(st)
 
 
-async def api_analyse(request):
-    """multipart: visa, notes, file* (images / PDF). AI fills what it can; returns the new state + counts."""
-    owner, p = await _auth(request)
-    pid = p["tg_id"]
-    if pid in _busy:
-        return _err(429, "busy")
-    today = time.strftime("%Y-%m-%d")
-    day, n = _quota.get(pid, (today, 0))
-    n = n if day == today else 0
-    if n >= ANALYSES_PER_DAY:
-        return _err(429, "quota")
+def _batches(files: list) -> list:
+    """Split [(mime, bytes)] into Gemini requests of at most BATCH_MB raw bytes each (one big file = own batch)."""
+    out, cur, size = [], [], 0
+    for f in files:
+        n = len(f[1])
+        if cur and size + n > BATCH_MB * 1024 * 1024:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(f)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+async def _run_scan(app, owner: int, pid: int, visa: str, notes: str, files: list):
+    """Background AI scan; the profile stays busy until the answers are saved."""
+    try:
+        await _scan(app, owner, pid, visa, notes, files)
+    except Exception:
+        log.exception("[videx-app] profile %s: scan crashed", pid)
+        _jobs[pid].update(status="error", error="ai_failed", t=time.time())
+    finally:
+        files.clear()                                  # drop the documents from memory
+        _busy.discard(pid)
+
+
+async def _scan(app, owner: int, pid: int, visa: str, notes: str, files: list):
+    """Batches -> merged answers -> saved. Readings that disagree between documents become suggestions."""
+    job = _jobs[pid]
+    batches = _batches(files) or [[]]
+    job["steps"] = len(batches)
+    sure, sug, bad = {}, {}, {}
+    try:
+        for i, batch in enumerate(batches):
+            job["step"] = i + 1
+            texts = [notes] if notes.strip() and i == 0 else []
+            if not texts and not batch:
+                continue
+            s1, g1, b1 = await V.extract(visa, texts, batch)
+            for k, v in s1.items():
+                if k in sure and sure[k] != v:          # two documents disagree: let the user choose
+                    sug[k] = sure.pop(k)
+                elif k not in sug:
+                    sure[k] = v
+            for k, v in g1.items():
+                if k not in sure:
+                    sug.setdefault(k, v)
+            for k, v in b1.items():
+                if k not in sure and k not in sug:
+                    bad.setdefault(k, v)
+    except llm.GeminiBusy:
+        _busy.discard(pid)                              # free before the page sees the end
+        job.update(status="error", error="ai_busy", t=time.time())
+        return
+    except Exception:
+        log.warning("[videx-app] profile %s: AI extraction failed", pid, exc_info=True)
+        _busy.discard(pid)                              # free before the page sees the end
+        job.update(status="error", error="ai_failed", t=time.time())
+        return
+    a = await arun(V.load_answers, pid)
+    a.update(sure)
+    await arun(V.save_answers, pid, a)
+    _sync_chat_session(app, owner, pid, a)
+    m = _meta[pid]
+    m["ai"] |= set(sure)
+    m["sug"].update(sug)
+    m["bad"].update(bad)
+    _busy.discard(pid)                              # free before the page sees the end
+    job.update(status="done", result={"filled": len(sure), "unsure": len(sug), "invalid": len(bad)}, t=time.time())
+    log.info("[videx-app] profile %s: AI filled %s, %s unsure, %s invalid in %s part(s) (keys: %s)", pid, len(sure),
+             len(sug), len(bad), len(batches), ",".join(sorted(sure)))
+
+
+class _UploadError(Exception):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+async def _read_upload(request) -> tuple:
+    """(visa, notes, [(mime, bytes)], total bytes) from a multipart upload, or from a plain form with notes only.
+    Files are read in chunks so an oversized one stops early. Raises _UploadError."""
+    if not request.content_type.startswith("multipart/"):
+        try:
+            form = await request.post()
+        except Exception:
+            raise _UploadError(400, "upload")
+        return str(form.get("visa") or "")[:20], str(form.get("notes") or "")[:MAX_TEXT], [], 0
     visa, notes, files, total = None, "", [], 0
     try:
         reader = await request.multipart()
@@ -242,54 +328,106 @@ async def api_analyse(request):
             elif part.name == "file":
                 mime = (part.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if mime not in MIMES:
-                    return _err(415, "type")
+                    raise _UploadError(415, "type")
                 if len(files) >= MAX_FILES:
-                    return _err(413, "count")
+                    raise _UploadError(413, "count")
                 data = bytearray()
-                while True:                          # read in chunks so an oversized file stops early
+                while True:
                     chunk = await part.read_chunk(256 * 1024)
                     if not chunk:
                         break
                     data += chunk
                     total += len(chunk)
                     if len(data) > MAX_FILE_MB * 1024 * 1024:
-                        return _err(413, "size")
+                        raise _UploadError(413, "size")
                     if total > MAX_TOTAL_MB * 1024 * 1024:
-                        return _err(413, "total")
+                        raise _UploadError(413, "total")
                 files.append((mime, bytes(data)))
-    except web.HTTPException:
+    except (_UploadError, web.HTTPException):
         raise
     except Exception:
-        return _err(400, "upload")
+        raise _UploadError(400, "upload")
+    return visa, notes, files, total
+
+
+async def api_analyse(request):
+    """multipart: visa, notes, file* (images / PDF). Starts the AI scan in the background and returns at once;
+    the page polls /api/scan. The scan finishes even if the page is closed."""
+    owner, p = await _auth(request)
+    pid = p["tg_id"]
+    if pid in _busy:
+        return _err(429, "busy")
+    today = time.strftime("%Y-%m-%d")
+    day, n = _quota.get(pid, (today, 0))
+    n = n if day == today else 0
+    if n >= ANALYSES_PER_DAY:
+        return _err(429, "quota")
+    try:
+        visa, notes, files, total = await _read_upload(request)
+    except _UploadError as e:
+        return _err(e.status, e.code)
     visa = _visa(request, {"visa": visa})
     if not notes.strip() and not files:
         return _err(400, "empty")
     _busy.add(pid)
     _quota[pid] = (today, n + 1)
-    log.info("[videx-app] profile %s: AI extraction from %s text chars, %s file(s)", pid, len(notes), len(files))
+    _jobs[pid] = {"status": "running", "step": 0, "steps": 0, "t": time.time()}
+    log.info("[videx-app] profile %s: AI scan of %s text chars, %s file(s), %s KB", pid, len(notes), len(files),
+             total // 1024)
+    t = asyncio.get_running_loop().create_task(_run_scan(request.app, owner, pid, visa, notes, files))
+    request.app["tasks"].add(t)
+    t.add_done_callback(request.app["tasks"].discard)
+    return web.json_response({"started": True, "job": {"status": "running", "step": 0, "steps": 0}})
+
+
+async def api_scan(request):
+    """Progress of the background scan; with status "done" the new form state is included."""
+    owner, p = await _auth(request)
+    pid = p["tg_id"]
+    job = _jobs.get(pid)
+    if job and job["status"] != "running" and time.time() - job.get("t", 0) > JOB_KEEP_S:
+        _jobs.pop(pid, None)
+        job = None
+    if not job:
+        return web.json_response({"job": None})
+    out = {"job": {k: job[k] for k in ("status", "step", "steps", "result", "error") if k in job}}
+    if job["status"] == "done" and request.query.get("visa"):
+        out["state"] = await _state(p, _visa(request))
+    return web.json_response(out)
+
+
+async def api_export(request):
+    """Sends the answers as a JSON file to the chat (keys, questions, values, sections)."""
+    owner, p = await _auth(request)
     try:
-        sure, sug, bad = await V.extract(visa, [notes] if notes.strip() else [], files)
-    except llm.GeminiBusy:
-        return _err(503, "ai_busy")
+        body = await request.json()
     except Exception:
-        log.warning("[videx-app] profile %s: AI extraction failed", pid, exc_info=True)
-        return _err(502, "ai_failed")
-    finally:
-        _busy.discard(pid)
-        files.clear()                                # drop the documents from memory
+        body = {}
+    visa = _visa(request, body if isinstance(body, dict) else {})
+    pid = p["tg_id"]
     a = await arun(V.load_answers, pid)
-    a.update(sure)
-    await arun(V.save_answers, pid, a)
-    _sync_chat_session(request.app, owner, pid, a)
-    m = _meta[pid]
-    m["ai"] |= set(sure)
-    m["sug"].update(sug)
-    m["bad"].update(bad)
-    log.info("[videx-app] profile %s: AI filled %s, %s unsure, %s invalid (keys: %s)", pid, len(sure), len(sug),
-             len(bad), ",".join(sorted(sure)))
-    st = await _state(p, visa)
-    st["result"] = {"filled": len(sure), "unsure": len(sug), "invalid": len(bad)}
-    return web.json_response(st)
+    if not a:
+        return _err(409, "nothing")
+    _, lists = await V._lists(visa)
+    name = " ".join(x for x in (a.get("given"), a.get("surname")) if x) or db.profile_name(p)
+    rows = [{"section": sec, "question": label, "key": key, "value": a.get(key), "shown": shown}
+            for sec, label, shown, key in S.summary_rows(visa, a, lists) if key in a]
+    done, total = S.progress(visa, a)
+    doc = {"format": "jobsimple-videx-answers", "version": 1, "visa": visa, "visa_label": S.VISA_TYPES[visa]["label"],
+           "applicant": name, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "complete": done == total,
+           "answered": done, "questions": total, "answers": rows}
+    data = json.dumps(doc, ensure_ascii=False, indent=2).encode()
+    surname = S.to_form_text(a.get("surname") or "VISA").replace(" ", "_")[:30]
+    ptb = request.app.get("ptb")
+    try:
+        await ptb.bot.send_document(db.chat_id(p) or owner, data, filename=f"VIDEX_answers_{surname}.json",
+                                    caption=f"💾 VIDEX answers for {name} ({done}/{total}). Keep this file private: "
+                                            "it contains passport data.")
+    except Exception:
+        log.warning("[videx-app] profile %s: could not send the JSON", pid, exc_info=True)
+        return _err(502, "send")
+    log.info("[videx-app] profile %s: answers exported (%s)", pid, len(rows))
+    return web.json_response({"sent": True})
 
 
 async def api_fill(request):
@@ -334,6 +472,7 @@ async def api_forget(request):
         return _err(429, "busy")
     await arun(db.set_videx_enc, pid, None)
     _meta.pop(pid, None)
+    _jobs.pop(pid, None)
     ptb = request.app.get("ptb")
     ud = (ptb.user_data.get(owner) if ptb else None) or {}
     if (ud.get("vx") or {}).get("pid") == pid:
@@ -382,6 +521,8 @@ def make_app(ptb=None) -> web.Application:
     app.router.add_post("/videx/api/fill", api_fill)
     app.router.add_post("/videx/api/forget_ai", api_forget_ai)
     app.router.add_post("/videx/api/forget", api_forget)
+    app.router.add_get("/videx/api/scan", api_scan)
+    app.router.add_post("/videx/api/export", api_export)
     app.router.add_get("/healthz", _health)
     return app
 

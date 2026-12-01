@@ -9,6 +9,10 @@
   profile ownership checks, upload limits. See `docs/changes/2026-12-01-videx-mini-app.md` and
   `docs/adr/0005-videx-mini-app.md`.
 - Env: `WEBAPP_URL`, `PORT` / `WEBAPP_PORT`. Dependency: `aiohttp` (listed).
+- Mini app fixes: the questions were not shown (render bug); drag and drop now works in Telegram; no file count
+  limit (photos shrunk, AI reads in parts); the AI scan runs in the background with progress and survives a
+  closed page; a result card lists AI-filled and missing answers; **💾 Save answers (JSON)** to the chat next to
+  **📄 Create PDF**.
 - Mini app: drag and drop files (shown as a list of names and sizes, no previews) and **🗑 Delete saved answers**.
   The bot logs why the app is off when `WEBAPP_URL` is missing or not https.
 

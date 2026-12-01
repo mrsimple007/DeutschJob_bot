@@ -41,10 +41,12 @@ button:disabled { opacity: .5; cursor: default; }
 .choice { display: block; width: 100%; text-align: left; margin-top: 8px; background: var(--bg2); color: var(--text); }
 
 /* upload */
-.drop { display: block; border: 2px dashed var(--muted); border-radius: var(--radius); padding: 18px 12px;
-  text-align: center; color: var(--text); cursor: pointer; transition: background .15s, border-color .15s; }
+.drop { position: relative; display: block; border: 2px dashed var(--muted); border-radius: var(--radius);
+  padding: 22px 12px; text-align: center; color: var(--text); transition: background .15s, border-color .15s; }
 .drop.over { border-color: var(--btn); background: var(--bg2); }
-.drop input { display: none; }
+/* the real file input covers the zone, invisible: taps open the picker and dropped files land on it natively */
+.drop input.cover { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+  padding: 0; border: 0; border-radius: var(--radius); }
 .drop-icon { font-size: 26px; line-height: 1; margin-bottom: 6px; }
 .files { list-style: none; padding: 0; margin: 4px 0 0; }
 .files li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--bg2); font-size: 14px; }
@@ -66,7 +68,17 @@ details.sec > summary .count.left { color: var(--danger); }
 .q { padding: 10px 14px 12px; border-top: 1px solid var(--bg2); }
 .q label { display: block; font-weight: 500; margin-bottom: 6px; }
 .q .state { float: right; margin-left: 6px; }
+.q.missing { box-shadow: inset 3px 0 0 var(--danger); }
 .q.missing label { color: var(--danger); }
+.q.aifilled { box-shadow: inset 3px 0 0 var(--warn); }
+.q.flash { background: var(--bg2); transition: background .3s; }
+.row.two > button { flex: 1 1 160px; }
+details.list { margin-top: 10px; }
+details.list > summary { cursor: pointer; font-weight: 500; padding: 4px 0; }
+details.list ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 260px; overflow-y: auto; }
+details.list li { border-bottom: 1px solid var(--bg2); }
+button.link.left { text-align: left; width: 100%; padding: 7px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#overlay-sub { opacity: .8; max-width: 320px; }
 .q .hint { color: var(--muted); font-size: 13px; margin: -2px 0 6px; }
 .q .err { color: var(--danger); font-size: 13px; margin-top: 6px; }
 .q .ai { color: var(--warn); font-size: 13px; margin-top: 6px; }
