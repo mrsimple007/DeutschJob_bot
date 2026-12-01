@@ -16,7 +16,9 @@ from letters import job_url
 from matching import quick_info
 from config import (TZ, WORK_START, WORK_END, CANCEL_WINDOW_MIN, JITTER_MAX_MIN, SEND_BATCH,
                     SEND_GAP, EMPLOYER_COOLDOWN_DAYS, DRY_RUN, ALLOW_SHARED_SENDER, ADMIN_IDS,
-                    TEST_PROFILE_IDS, log)
+                    TEST_PROFILE_IDS, WEBFILL_PER_SCAN, log)
+
+_web_tasks: set = set()                  # background website-form runs (kept referenced until done)
 
 esc = lambda x: html.escape(str(x if x is not None else ""))
 
@@ -65,8 +67,9 @@ async def scan_all(ctx: ContextTypes.DEFAULT_TYPE):
 
 async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = False) -> dict:
     uid, profile = u["tg_id"], u["profile"]
-    st = dict(total=0, known=0, no_email=0, link_only=0, cooldown=0, letter_failed=0, queued=0, note="",
+    st = dict(total=0, known=0, no_email=0, link_only=0, cooldown=0, letter_failed=0, queued=0, web=0, note="",
               countries=sources.countries(u), by={})
+    web_cands = []                                    # no email, but an application page on the web
     queued_refs = []
     if not (db.has_sender(u) or DRY_RUN or ALLOW_SHARED_SENDER):
         st["note"] = "no sender connected"
@@ -84,14 +87,19 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
     for j in jobs:
         by = st["by"].setdefault(j.get("country") or "de", {"found": 0, "with_email": 0, "queued": 0})
         by["found"] += 1
-        if j.get("source") == "arbeitnow":           # link-only source: never auto-applied
+        if j.get("source") == "arbeitnow":           # no email: only the website form route
             st["link_only"] += 1
+            if j["refnr"] not in known and j.get("url"):
+                quick_info(profile, j)
+                web_cands.append(j)
             continue
         if j["refnr"] in known:
             st["known"] += 1
             continue
         if not j.get("email") or is_bad_email(j["email"]) or j["email"].lower() in bounced:
             st["no_email"] += 1
+            quick_info(profile, j)                    # web route checked later (webfill_bot.apply_url)
+            web_cands.append(j)
             continue
         by["with_email"] += 1
         quick_info(profile, j)          # only used for sorting
@@ -128,6 +136,26 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
         sheets.fire(uid, job["refnr"])
         await notify_queued(ctx, u, job, letter, send_after)
     st["refnrs"] = queued_refs
+    # website application forms (pilot, webfill_bot.allowed): in the work window or on ⚡ Run now
+    if remaining > 0 and web_cands and (immediate or in_work_window()):
+        import webfill_bot                            # imported here: only needed when there are website jobs
+        if webfill_bot.allowed(u):
+            web_cands = [j for j in web_cands if webfill_bot.apply_url(j)]   # BA page only = needs a BA login
+            web_cands.sort(key=lambda j: j["score"], reverse=True)
+            picked = []
+            for job in web_cands:
+                ekey = db.employer_key(job["employer"])
+                if ekey in recent:
+                    continue
+                recent.add(ekey)
+                picked.append(job)
+                if len(picked) >= min(remaining, WEBFILL_PER_SCAN):
+                    break
+            if picked:
+                st["web"] = len(picked)
+                t = asyncio.get_running_loop().create_task(webfill_bot.auto_run(ctx.bot, u, picked))
+                _web_tasks.add(t)
+                t.add_done_callback(_web_tasks.discard)
     return st
 
 async def notify_queued(ctx, u, job, letter, send_after):

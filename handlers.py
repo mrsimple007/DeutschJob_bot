@@ -395,6 +395,7 @@ async def on_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             + (t(lang, "run.letter_failed", n=st["letter_failed"]) if st["letter_failed"] else "")
             + (t(lang, "run.link_only", n=st["link_only"]) if st.get("link_only") else "")
             + t(lang, "run.queued", n=st["queued"]) + (t(lang, "run.sending") if st["queued"] else "")
+            + (t(lang, "run.web", n=st["web"]) if st.get("web") else "")
             + (f"\nℹ️ {st['note']}" if st["note"] else ""))
     await msg.edit_text(text, reply_markup=InlineKeyboardMarkup([[B(t(lang, "btn.home"), callback_data="nav:new")]]))
     if st.get("refnrs"):
@@ -1389,6 +1390,10 @@ async def make_draft(q, job: dict, uid: int, lang=None):
         kb = [[B(t(lang, "dr.btn_page"), url=job["url"])],
               [B(t(lang, "dr.btn_rewrite"), callback_data=cb("regen", ref, uid)),
                B(t(lang, "dr.btn_done"), callback_data=cb("done", ref, uid))]]
+        import webfill_bot
+        wf = webfill_bot.fill_button(user, ref, uid)
+        if wf:                                    # pilot: fill the website form, preview, then ✅ Submit
+            kb.insert(1, [wf])
         await note.edit_text((preview + "\n\n" + t(lang, "dr.website"))[:4096],
                              parse_mode="HTML", reply_markup=InlineKeyboardMarkup(kb))
         name = letters.safe_name(user["profile"].get("full_name") or "")

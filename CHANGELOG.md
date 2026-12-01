@@ -2,6 +2,21 @@
 
 ## 2026-12-01
 
+### Added (website application forms, pilot)
+- **🤖 Fill the website form** on website-job drafts and on "apply via portal" replies: Playwright opens the
+  application page, Gemini maps the candidate's facts to the fields, the form is filled (CV and letter uploaded)
+  and shown as a screenshot + answers with **✅ Submit** / 🔗 Open / ✖ Skip. Logins, CAPTCHAs, bot checks and
+  country blocks are reported, never bypassed.
+- Auto mode tries up to 3 website jobs per scan and submits by itself only when every required field is filled
+  from facts with no doubt (never in DRY_RUN); otherwise it sends the preview. `WEBFILL=off|test|all` (default
+  `test`). See `docs/changes/2026-12-01-website-forms.md`, `docs/adr/0006-website-forms.md`.
+- Website route for more jobs: Arbeitnow jobs, NAV ads without email (their application link), and Bundesagentur
+  ads without a link but with a career / application link in the text. `WEBFILL_PER_SCAN` (default 5).
+
+### Fixed
+- Job links: the Bundesagentur API's `externeURL` was read as `externeUrl`, so the employer's application link was
+  never used.
+
 ### Added (VIDEX mini app)
 - `/videx` → **📱 Open VIDEX app**: a Telegram Web App to upload documents, let the AI fill the form, check and edit
   every answer on one screen and create the PDF (arrives in the chat). English / Uzbek. Served by the bot itself

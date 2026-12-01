@@ -228,8 +228,14 @@ async def _notify(ctx, u: dict, app: dict, outcome: str, summary: str, frm: str)
             + (f"\n<i>{esc(summary)}</i>" if summary and outcome != "bounced" else "")
             + ("\n" + t(ui, "nt.from", x=esc(frm)) if frm and outcome != "bounced"
                else "\n" + t(ui, "nt.to", x=esc(app.get("to_email")))))
+    kb = None
+    if outcome == "portal" and app.get("refnr"):     # pilot: let the bot fill the portal's form
+        import webfill_bot
+        from telegram import InlineKeyboardMarkup
+        b = webfill_bot.fill_button(u, app["refnr"], uid, portal=True)
+        kb = InlineKeyboardMarkup([[b]]) if b else None
     try:
-        await ctx.bot.send_message(db.chat_id(u), text[:4000], parse_mode="HTML",
+        await ctx.bot.send_message(db.chat_id(u), text[:4000], parse_mode="HTML", reply_markup=kb,
                                    disable_notification=outcome == "acknowledged")
     except Exception:
         log.warning("[replies] could not notify user %s", uid)

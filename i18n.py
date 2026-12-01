@@ -159,6 +159,8 @@ T = {
               "• You get a Telegram message with a Cancel button; mails wait at least {wait} minutes and go out "
               "only Mon-Fri {start}:00-{end}:00 (Berlin).\n"
               "• Letters are written by AI and not checked by a person before sending. They may contain mistakes.\n"
+              "• Test profiles: for jobs without an email, the bot may fill and send the application form on the "
+              "company's website with your CV, letter and the facts in your profile and note.\n"
               "• ⚙️ Settings → 🗑 Delete data removes all data of this profile at any time.\n\n"
               "Do you agree?",
         "uz": "Avto rejim har safar so‘ramasdan siz uchun ishlarga ariza yuboradi.\n\n"
@@ -168,6 +170,8 @@ T = {
               "• Har bir ariza haqida Bekor qilish tugmasi bilan xabar olasiz; xatlar kamida {wait} daqiqa kutadi "
               "va faqat Du-Ju {start}:00-{end}:00 (Berlin vaqti) yuboriladi.\n"
               "• Xatlarni sun’iy intellekt yozadi, yuborishdan oldin inson tekshirmaydi. Xatolar bo‘lishi mumkin.\n"
+              "• Sinov profillari: emaili yo‘q ishlar uchun bot kompaniya saytidagi ariza formasini rezyume, xat va "
+              "profilingiz hamda izohingizdagi ma’lumotlar bilan to‘ldirib yuborishi mumkin.\n"
               "• ⚙️ Sozlamalar → 🗑 Ma’lumotlarni o‘chirish orqali bu profilning barcha ma’lumotlarini istalgan "
               "vaqtda o‘chirasiz.\n\n"
               "Rozimisiz?",
@@ -335,6 +339,8 @@ T = {
     "run.link_only": {"en": "\n🔗 Arbeitnow (link only, use 🔎 Find jobs): {n}",
                       "uz": "\n🔗 Arbeitnow (faqat havola, 🔎 Ish topish orqali): {n}"},
     "run.queued": {"en": "\n✅ Queued: {n}", "uz": "\n✅ Navbatga qo‘yildi: {n}"},
+    "run.web": {"en": "\n🤖 Website forms being filled: {n} (results follow)",
+                "uz": "\n🤖 To‘ldirilayotgan sayt formalari: {n} (natijalar keyin keladi)"},
     "run.sending": {"en": " — sending now...", "uz": " — hozir yuborilmoqda..."},
 
     # ---------------------------------------------------------------- search
@@ -408,6 +414,61 @@ T = {
     "nt.to": {"en": "To: {x}", "uz": "Kimga: {x}"},
     "nt.imap_login": {"en": "📬 Reply tracking could not log in to the mailbox ({host}). Open ⚙️ Settings → 📬 Replies.",
                       "uz": "📬 Javoblarni kuzatish pochtaga kira olmadi ({host}). ⚙️ Sozlamalar → 📬 Javoblar ni oching."},
+
+    # ---------------------------------------------------------------- website application forms (webfill)
+    "wf.btn_fill": {"en": "🤖 Fill the website form", "uz": "🤖 Saytdagi formani to‘ldirish"},
+    "wf.btn_portal": {"en": "🤖 Fill the portal form", "uz": "🤖 Portal formasini to‘ldirish"},
+    "wf.working": {"en": "🤖 Filling the application form on the website… this takes 1–3 minutes. Nothing is sent "
+                         "until you confirm.",
+                   "uz": "🤖 Saytdagi ariza formasi to‘ldirilmoqda… bu 1–3 daqiqa davom etadi. Siz tasdiqlamaguningizcha "
+                         "hech narsa yuborilmaydi."},
+    "wf.login": {"en": "🔐 This website needs an account (login), so I can't apply there. Apply by hand with the letter and CV.",
+                 "uz": "🔐 Bu saytda hisob (login) kerak, shuning uchun u yerda ariza bera olmayman. Xat va rezyume bilan o‘zingiz topshiring."},
+    "wf.captcha": {"en": "🧩 This website uses a CAPTCHA, so I can't fill it. Apply by hand with the letter and CV.",
+                   "uz": "🧩 Bu saytda CAPTCHA bor, shuning uchun to‘ldira olmayman. Xat va rezyume bilan o‘zingiz topshiring."},
+    "wf.bot_check": {"en": "🛡 This website checks for bots (e.g. Cloudflare), so I can't open it. Apply by hand with the letter and CV.",
+                     "uz": "🛡 Bu sayt botlarni tekshiradi (masalan Cloudflare), shuning uchun uni ocha olmayman. Xat va rezyume bilan o‘zingiz topshiring."},
+    "wf.geo": {"en": "🌍 This website blocks our server's country. Apply by hand with the letter and CV.",
+               "uz": "🌍 Bu sayt serverimiz joylashgan davlatni bloklaydi. Xat va rezyume bilan o‘zingiz topshiring."},
+    "wf.no_form": {"en": "I couldn't find an application form on this page. Open it and apply by hand.",
+                   "uz": "Bu sahifada ariza formasini topa olmadim. Uni ochib, o‘zingiz topshiring."},
+    "wf.no_submit": {"en": "I filled what I could, but couldn't find the final send step. Open the page and finish it yourself.",
+                     "uz": "Qo‘limdan kelganini to‘ldirdim, lekin yuborish tugmasini topa olmadim. Sahifani ochib, o‘zingiz yakunlang."},
+    "wf.failed": {"en": "The website could not be filled. Open it and apply by hand.",
+                  "uz": "Saytni to‘ldirib bo‘lmadi. Uni ochib, o‘zingiz topshiring."},
+    "wf.preview": {"en": "🤖 <b>Form filled, not sent yet</b>\n{job}\n\n<b>Filled</b> ({n}):\n{filled}",
+                   "uz": "🤖 <b>Forma to‘ldirildi, hali yuborilmadi</b>\n{job}\n\n<b>To‘ldirildi</b> ({n}):\n{filled}"},
+    "wf.missing": {"en": "\n\n❗ <b>Still empty</b>:\n{list}", "uz": "\n\n❗ <b>Bo‘sh qoldi</b>:\n{list}"},
+    "wf.unsure": {"en": "\n\n🤔 <b>Please check</b>:\n{list}", "uz": "\n\n🤔 <b>Tekshiring</b>:\n{list}"},
+    "wf.ready": {"en": "\n\nCheck the screenshot, then tap ✅ Submit. The form stays ready for 30 minutes.",
+                 "uz": "\n\nSkrinshotni tekshiring, keyin ✅ Yuborish ni bosing. Forma 30 daqiqa tayyor turadi."},
+    "wf.cant": {"en": "\n\nRequired fields are empty, so I can't send it. Open the page and finish it yourself, or add the "
+                      "answers to your note (⚙️ Settings → 📝 Note) and try again.",
+                "uz": "\n\nMajburiy maydonlar bo‘sh, shuning uchun yubora olmayman. Sahifani ochib o‘zingiz yakunlang yoki "
+                      "javoblarni izohga qo‘shing (⚙️ Sozlamalar → 📝 Izoh) va qayta urinib ko‘ring."},
+    "wf.btn_submit": {"en": "✅ Submit", "uz": "✅ Yuborish"},
+    "wf.btn_open": {"en": "🔗 Open the page", "uz": "🔗 Sahifani ochish"},
+    "wf.btn_skip": {"en": "✖ Skip", "uz": "✖ O‘tkazish"},
+    "wf.sending": {"en": "📤 Sending the form…", "uz": "📤 Forma yuborilmoqda…"},
+    "wf.sent_ok": {"en": "✅ <b>Application sent on the website</b>\n{job}", "uz": "✅ <b>Ariza saytda yuborildi</b>\n{job}"},
+    "wf.sent_unclear": {"en": "📨 <b>Sent</b>, but the website showed no clear confirmation. Check the screenshot and your "
+                              "email.\n{job}",
+                        "uz": "📨 <b>Yuborildi</b>, lekin sayt aniq tasdiq ko‘rsatmadi. Skrinshot va pochtangizni "
+                              "tekshiring.\n{job}"},
+    "wf.sent_err": {"en": "⚠️ The website showed errors and did not take the form. Open the page and finish it yourself.\n{job}",
+                    "uz": "⚠️ Sayt xato ko‘rsatdi va formani qabul qilmadi. Sahifani ochib, o‘zingiz yakunlang.\n{job}"},
+    "wf.expired": {"en": "This prepared form has expired. Tap 🤖 Fill the website form again.",
+                   "uz": "Tayyorlangan forma muddati tugadi. 🤖 Saytdagi formani to‘ldirish ni qayta bosing."},
+    "wf.skipped": {"en": "Skipped. Nothing was sent.", "uz": "O‘tkazildi. Hech narsa yuborilmadi."},
+    "wf.auto_sent": {"en": "🤖 <b>Applied on the website automatically</b>\n{job}",
+                     "uz": "🤖 <b>Saytda avtomatik ariza berildi</b>\n{job}"},
+    "wf.auto_summary": {"en": "🤖 Website forms: {sent} sent · {wait} waiting for you · {blocked} need a manual application",
+                        "uz": "🤖 Sayt formalari: {sent} ta yuborildi · {wait} ta sizni kutmoqda · {blocked} tasini qo‘lda topshirish kerak"},
+    "wf.dry": {"en": "\n<i>DRY RUN: never submitted automatically.</i>", "uz": "\n<i>SINOV REJIMI: avtomatik yuborilmaydi.</i>"},
+    "wf.off": {"en": "Website form filling is in a test phase and not available for this profile yet.",
+               "uz": "Saytdagi formani to‘ldirish sinov bosqichida va bu profil uchun hali mavjud emas."},
+    "wf.busy": {"en": "Another website form is being filled. Try again in a minute.",
+                "uz": "Boshqa sayt formasi to‘ldirilmoqda. Bir daqiqadan so‘ng urinib ko‘ring."},
 
     # ---------------------------------------------------------------- profiles
     "prof.title": {"en": "👥 <b>Profiles</b> ({n}/{max})\n⭐ = active: a new CV, 🔎 Find jobs, email and files apply to it.",

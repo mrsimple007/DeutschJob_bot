@@ -198,7 +198,12 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
     jobs, new = [], []
     for h in base:
         if h["_ref"] in stored:
-            jobs.append(stored[h["_ref"]])
+            job = stored[h["_ref"]]
+            ext = h.get("externeURL") or h.get("externeUrl")
+            if ext and ext != job.get("url"):          # stored before the externeURL fix, or the link changed
+                job = {**job, "url": ext}
+                new.append(job)
+            jobs.append(job)
             continue
         d = details.get(h["_ref"])
         email = pick_email(json.dumps(d, ensure_ascii=False)) if d else None
@@ -218,7 +223,8 @@ async def find_jobs(titles: list, where, limit: int = MAX_JOBS) -> list:
             "description": clean_html(_first(d or {}, "stellenangebotsBeschreibung", "stellenbeschreibung",
                                              default=""))[:DESC_MAX],
             "email": email,
-            "url": h.get("externeUrl") or f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}",
+            # the employer's / job board's application page; the v6 API calls it "externeURL"
+            "url": h.get("externeURL") or h.get("externeUrl") or f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}",
         }
         jobs.append(job)
         if d is not None:                       # failed detail fetch: not stored, so it's retried next scan

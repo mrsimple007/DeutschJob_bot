@@ -120,3 +120,7 @@ MAX_PROFILES = 10                     # candidate profiles one Telegram account 
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
 WEBAPP_PORT = int(os.getenv("PORT") or os.getenv("WEBAPP_PORT") or "8080")   # Railway sets PORT
 WEBAPP_ON = WEBAPP_URL.startswith("https://")
+
+# ---- Website application forms (webfill.py, pilot). WEBFILL: off | test (TEST_PROFILE_IDS only) | all
+WEBFILL = (os.getenv("WEBFILL", "test").strip().lower() or "test")
+WEBFILL_PER_SCAN = max(0, int(os.getenv("WEBFILL_PER_SCAN", "5")))   # auto mode: website forms per scan (1-3 min each)

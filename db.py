@@ -202,7 +202,7 @@ def recent_employers(tg_id: int, days: int) -> set:
 def count_auto_today(tg_id: int) -> int:
     start = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     r = (sb.table(T_APPS).select("id", count="exact").eq("tg_id", tg_id).eq("mode", "auto")
-         .in_("status", ["queued", "sending", "sent"])
+         .in_("status", ["queued", "sending", "sent", "applied_manual"])        # + website forms sent by auto mode
          .gte("created_at", start.astimezone(timezone.utc).isoformat()).limit(1).execute())
     return r.count or 0
 

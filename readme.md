@@ -188,6 +188,8 @@ All settings are environment variables, loaded from `.env`.
 | `ARBEITNOW` | `0` turns the Arbeitnow source off | `1` |
 | `WEBAPP_URL` | Public HTTPS address of this process for the VIDEX mini app, e.g. `https://jobbot.up.railway.app`. Empty = no mini app | empty |
 | `PORT` / `WEBAPP_PORT` | Port the mini app listens on (Railway sets `PORT`) | `8080` |
+| `WEBFILL` | Website application forms (pilot): `off`, `test` (only `TEST_PROFILE_IDS`), `all` | `test` |
+| `WEBFILL_PER_SCAN` | Website forms auto mode tries per scan (1–3 min each), within the daily limit | `5` |
 | `TEST_PROFILE_IDS` | Test profile ids (comma-separated, extra profiles are negative). Only these get Norway and Arbeitnow, and they are left out of admin "Send failed" alerts and the daily summary | empty |
 | `NAV_FEED_TOKEN` | Private consumer token for NAV's job feed (Norway). Empty = NAV's rotating public test token | empty |
 

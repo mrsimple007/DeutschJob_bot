@@ -21,6 +21,8 @@ async def post_init(app):
 
 
 async def post_shutdown(app):
+    import webfill
+    await webfill.shutdown()                         # browser used for website application forms
     if WEBAPP_ON:
         import videx_web
         await videx_web.stop(app)
@@ -62,6 +64,8 @@ def main():
     app.add_handler(CallbackQueryHandler(h.on_run, pattern=r"^run:"))
     app.add_handler(CallbackQueryHandler(h.on_nav, pattern=r"^(nav|ui):"))
     app.add_handler(CallbackQueryHandler(h.on_sender, pattern=r"^snd:"))
+    import webfill_bot
+    app.add_handler(CallbackQueryHandler(webfill_bot.on_webfill, pattern=r"^wf(go|ok|no):"))
 
     # ---- buttons: every handler has its own pattern, so none of them swallows another's callbacks
     app.add_handler(CallbackQueryHandler(h.on_menu, pattern=r"^menu:"))
