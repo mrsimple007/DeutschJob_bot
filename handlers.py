@@ -38,7 +38,9 @@ CITIES = ["Berlin", "Hamburg", "München", "Köln", "Frankfurt", "Stuttgart",
           "Düsseldorf", "Dortmund", "Essen", "Leipzig", "Bremen", "Dresden",
           "Hannover", "Nürnberg"]
 
-MAX_DAILY = 30
+MAX_DAILY = 60                 # schema.sql section 13 allows up to 60
+LIMITS = (5, 15, 30, MAX_DAILY)   # daily limit buttons
+_running: set = set()          # profiles with a ⚡ Run scan in progress (double taps start only one)
 
 
 def is_admin(uid: int) -> bool:
@@ -284,7 +286,7 @@ def auto_kb(user: dict, lang=None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [B(t(lang, "auto.btn_off" if on else "auto.btn_on"), callback_data=f"autoset:{'off' if on else 'on'}")],
         [B(("✅ " if user.get("daily_limit") == n else "") + t(lang, "auto.per_day", n=n),
-           callback_data=f"autoset:limit {n}") for n in (3, 5, 15, MAX_DAILY)],
+           callback_data=f"autoset:limit {n}") for n in LIMITS],
         back_row(lang),
     ])
 
@@ -335,7 +337,15 @@ async def run_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                    InlineKeyboardMarkup([[B(t(lang, "home.btn_email"), callback_data="menu:sender")],
                                          back_row(lang, "nav:home")]))
         return
+    used = await arun(db.count_auto_today, uid)
+    if used >= user["daily_limit"]:
+        await show(update, t(lang, "run.limit", used=used, limit=user["daily_limit"], max=MAX_DAILY), _limit_kb(lang))
+        return
     await show(update, _run_text(user, lang), _run_kb(user, lang))
+
+
+def _limit_kb(lang) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[B(t(lang, "run.btn_limit"), callback_data="menu:auto")], back_row(lang, "nav:home")])
 
 
 def _run_text(user, lang=None) -> str:
@@ -373,6 +383,16 @@ async def on_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user = await arun(db.get_user, uid)
     if not user or not user.get("profile"):
         return
+    if uid in _running:                               # a double tap: the first scan is already running
+        return
+    _running.add(uid)
+    try:
+        await _run_scan(update, ctx, q, uid, user, lang)
+    finally:
+        _running.discard(uid)
+
+
+async def _run_scan(update, ctx, q, uid, user, lang):
     msg = q.message                                   # progress and result replace the confirmation
     await show(update, t(lang, "run.scanning"))
     try:
@@ -384,6 +404,11 @@ async def on_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         log.exception("[run] scan failed")
         await msg.edit_text(t(lang, "run.failed", err=e), reply_markup=kb_back(lang, "nav:new"))
+        return
+    if st.get("note") == "daily limit reached":
+        used = await arun(db.count_auto_today, uid)
+        await msg.edit_text(t(lang, "run.limit", used=used, limit=user["daily_limit"], max=MAX_DAILY),
+                            parse_mode="HTML", reply_markup=_limit_kb(lang))
         return
     lines = []
     for c in st.get("countries") or ["de"]:
@@ -931,7 +956,7 @@ async def _profile_card(p: dict, active: int, lang=None):
         kb.append([B(t(lang, "prof.btn_active"), callback_data=f"prof:act:{pid}")])
     kb.append([B(t(lang, "auto.btn_off" if on else "auto.btn_on"), callback_data=f"prof:auto:{pid}:{'off' if on else 'on'}")])
     kb.append([B(("✅ " if p.get("daily_limit") == n else "") + t(lang, "auto.per_day", n=n),
-                 callback_data=f"prof:lim:{pid}:{n}") for n in (3, 5, 15, MAX_DAILY)])
+                 callback_data=f"prof:lim:{pid}:{n}") for n in LIMITS])
     kb.append([B(t(lang, "prof.btn_run"), callback_data=f"prof:run:{pid}"),
                B(t(lang, "prof.btn_settings"), callback_data=f"prof:set:{pid}")])
     kb.append([B(t(lang, "prof.btn_del"), callback_data=f"prof:del:{pid}"),
@@ -994,7 +1019,12 @@ async def on_profiles(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.answer(t(lang, "auto.turned_off")[:190])
         await card(pid, active)
     elif kind == "lim" and parts[3].isdigit() and 1 <= int(parts[3]) <= MAX_DAILY:
-        await arun(db.update_user, pid, daily_limit=int(parts[3]))
+        try:
+            await arun(db.update_user, pid, daily_limit=int(parts[3]))
+        except Exception:
+            log.warning("[tg] could not set daily_limit=%s for %s (run schema.sql section 13)", parts[3], pid)
+            await q.answer(t(lang, "auto.limit_failed", n=parts[3]), show_alert=True)
+            return
         await q.answer(t(lang, "auto.limit_saved", n=parts[3]))
         await card(pid, active)
     elif kind == "lang" and len(parts) > 3 and parts[3] in LETTER_LANGS:    # older messages
@@ -1327,7 +1357,12 @@ async def auto_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not 1 <= n <= MAX_DAILY:
             await update.effective_message.reply_text(t(lang, "auto.limit_range", max=MAX_DAILY))
             return
-        await arun(db.update_user, uid, daily_limit=n)
+        try:
+            await arun(db.update_user, uid, daily_limit=n)
+        except Exception:                             # schema section 13 not run yet: the DB allows up to 30
+            log.warning("[tg] could not set daily_limit=%s for %s (run schema.sql section 13)", n, uid)
+            await auto_view(update, ctx, t(lang, "auto.limit_failed", n=n), uid)
+            return
         await auto_view(update, ctx, t(lang, "auto.limit_saved", n=n), uid)
     else:
         await update.effective_message.reply_text(t(lang, "auto.usage"))

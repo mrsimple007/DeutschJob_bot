@@ -8,7 +8,7 @@ create table if not exists deutschjob_users (
   location      text,                        -- search city, null = all of Germany
   note          text,                        -- /note: extra context for letters
   auto_on       boolean not null default false,
-  daily_limit   int not null default 5 check (daily_limit between 1 and 30),
+  daily_limit   int not null default 5 check (daily_limit between 1 and 60),
   min_score     int not null default 4,
   consent_at    timestamptz,                 -- GDPR consent for auto mode
   created_at    timestamptz not null default now(),
@@ -285,4 +285,11 @@ left join deutschjob_applications a on a.tg_id = u.tg_id
 group by u.tg_id;
 alter view deutschjob_client_stats set (security_invoker = on);
 revoke all on deutschjob_client_stats from anon, authenticated;
+notify pgrst, 'reload schema';
+
+-- 13. Daily limit up to 60 (MAX_DAILY in handlers.py). Run BEFORE deploying the code that offers 60.
+--     Rollback: update deutschjob_users set daily_limit = 30 where daily_limit > 30; then section 4.
+alter table deutschjob_users drop constraint if exists deutschjob_users_daily_limit_check;
+alter table deutschjob_users add constraint deutschjob_users_daily_limit_check
+  check (daily_limit between 1 and 60);
 notify pgrst, 'reload schema';

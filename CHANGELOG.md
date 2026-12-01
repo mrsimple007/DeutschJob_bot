@@ -2,6 +2,12 @@
 
 ## 2026-12-01
 
+### Changed (daily limit)
+- Daily limit up to **60** (buttons 5 / 15 / 30 / 60). Schema section 13 (run it first; until then choosing more
+  than 30 shows a clear message instead of failing silently).
+- ⚡ Apply now with the limit used up says "Daily limit reached: N of M today" with a button to change it, instead
+  of a result with "0 found". A double tap on "Yes, search and send now" starts only one search.
+
 ### Added (website application forms, pilot)
 - **🤖 Fill the website form** on website-job drafts and on "apply via portal" replies: Playwright opens the
   application page, Gemini maps the candidate's facts to the fields, the form is filled (CV and letter uploaded)

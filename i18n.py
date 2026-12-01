@@ -150,6 +150,8 @@ T = {
                         "uz": "Avto rejim o‘chirildi. Navbatdagi xatlarni o‘z tugmasi bilan bekor qilish mumkin."},
     "auto.dry": {"en": " (DRY RUN: mails go to yourself)", "uz": " (SINOV REJIMI: xatlar o‘zingizga boradi)"},
     "auto.limit_saved": {"en": "Saved: {n} per day", "uz": "Saqlandi: kuniga {n} ta"},
+    "auto.limit_failed": {"en": "Could not save {n} per day yet. The admin must update the database first.",
+                          "uz": "Kuniga {n} tani hozircha saqlab bo‘lmadi. Avval admin ma’lumotlar bazasini yangilashi kerak."},
     "auto.limit_range": {"en": "The limit must be between 1 and {max}.", "uz": "Limit 1 dan {max} gacha bo‘lishi kerak."},
     "auto.usage": {"en": "Usage: /auto on | off | limit N | status", "uz": "Foydalanish: /auto on | off | limit N | status"},
     "auto.consent": {
@@ -324,6 +326,11 @@ T = {
                        "kutmasdan. Kunlik limit baribir amal qiladi."},
     "run.no_note": {"en": "\n🇳🇴 Norway: English-language ads with a contact email only; letters in English.",
                     "uz": "\n🇳🇴 Norvegiya: faqat email ko‘rsatilgan inglizcha e’lonlar; xatlar inglizcha."},
+    "run.limit": {"en": "⛔ <b>Daily limit reached</b>: {used} of {limit} applications today.\n"
+                        "Raise it in 🤖 Auto mode (up to {max} a day), or wait until tomorrow.",
+                  "uz": "⛔ <b>Kunlik limit tugadi</b>: bugun {limit} tadan {used} ta ariza.\n"
+                        "Uni 🤖 Avto rejimda oshiring (kuniga {max} tagacha) yoki ertagacha kuting."},
+    "run.btn_limit": {"en": "🤖 Change the daily limit", "uz": "🤖 Kunlik limitni o‘zgartirish"},
     "run.btn_yes": {"en": "⚡ Yes, search and send now", "uz": "⚡ Ha, hozir qidirib yuborish"},
     "run.btn_addno": {"en": "🇳🇴 Add Norway to this profile", "uz": "🇳🇴 Norvegiyani qo‘shish"},
     "run.scanning": {"en": "⚡ Searching...", "uz": "⚡ Qidirilmoqda..."},
