@@ -66,6 +66,9 @@ async def videx_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     saved = len(await arun(load_answers, pid))
     rows = [[B(v["label"] + ("" if v["ready"] else " · soon"), callback_data=f"vx:t:{k}")]
             for k, v in S.VISA_TYPES.items()]
+    app = app_button(pid)
+    if app:                                         # mini app: upload everything, review and edit on one screen
+        rows.insert(0, [app])
     if saved:
         rows.append([B("🗑 Forget saved visa answers", callback_data="vx:forget")])
     await _send(update,
@@ -74,7 +77,9 @@ async def videx_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 "the PDF with barcodes. You print it, sign it and bring it to your visa appointment. "
                 "Nothing is submitted to the embassy.\n\n"
                 f"Saved answers for this profile: <b>{saved}</b> (stored encrypted, removed by /delete).\n\n"
-                "Choose the visa type:", InlineKeyboardMarkup(rows))
+                + ("📱 <b>Open VIDEX app</b>: upload your documents, check and edit all answers on one screen.\n"
+                   "Or answer here in the chat: " if app else "")
+                + "Choose the visa type:", InlineKeyboardMarkup(rows))
 
 
 # ------------------------------------------------------------------ asking
@@ -252,23 +257,38 @@ async def on_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
+async def extract(visa: str, texts: list, files: list) -> tuple:
+    """AI draft answers from notes + files [(mime, bytes)]. Returns (sure, unsure_suggestions, invalid), all
+    validated with VIDEX's rules. Raises llm.GeminiBusy or another error when the AI fails. Used by chat and app."""
+    rules, lists = await _lists(visa)
+    parts = [S.ai_prompt(visa, lists)]
+    if texts:
+        parts.append("APPLICANT NOTES:\n" + "\n\n".join(texts))
+    parts += [llm.gtypes.Part.from_bytes(data=d, mime_type=mime) for mime, d in files]
+    data = await asyncio.to_thread(llm.gemini_json, parts, "videx-extract", AI_WAIT_S)
+    if isinstance(data, list) and data:
+        data = data[0]
+    data = data if isinstance(data, dict) else {}
+    raw = data.get("answers") if isinstance(data.get("answers"), dict) else {}
+    unsure = {k for k in (data.get("unsure") or []) if isinstance(k, str)}
+    clean, bad = S.ai_accept(visa, raw, rules, lists)
+    sure = {k: v for k, v in clean.items() if k not in unsure}
+    sug = {k: v for k, v in clean.items() if k in unsure and v != ""}
+    return sure, sug, bad
+
+
 async def analyse(update: Update, ctx):
     s = _sess(ctx)
     ib = s.get("inbox") or {}
     if not ib.get("texts") and not ib.get("files"):
         return await _send(update, "Nothing received yet. Send notes or a passport photo first.", _GO_KB)
     visa = s["visa"]
-    rules, lists = await _lists(visa)
-    parts = [S.ai_prompt(visa, lists)]
-    if ib["texts"]:
-        parts.append("APPLICANT NOTES:\n" + "\n\n".join(ib["texts"]))
-    parts += [llm.gtypes.Part.from_bytes(data=d, mime_type=mime) for mime, d in ib["files"]]
     s["mode"] = "busy"                              # a second tap on Analyse is ignored meanwhile
     wait = await _send(update, "🧠 Reading your information… this can take up to a minute.")
     log.info("[videx] profile %s: AI extraction from %s text(s), %s file(s)", s["pid"], len(ib["texts"]),
              len(ib["files"]))
     try:
-        data = await asyncio.to_thread(llm.gemini_json, parts, "videx-extract", AI_WAIT_S)
+        sure, sug, bad = await extract(visa, ib["texts"], ib["files"])
     except llm.GeminiBusy:
         s["mode"] = "collect"
         log.warning("[videx] profile %s: Gemini busy during extraction", s["pid"])
@@ -284,14 +304,7 @@ async def analyse(update: Update, ctx):
             await wait.delete()
         except Exception:
             pass
-    if isinstance(data, list) and data:
-        data = data[0]
-    data = data if isinstance(data, dict) else {}
-    raw = data.get("answers") if isinstance(data.get("answers"), dict) else {}
-    unsure = {k for k in (data.get("unsure") or []) if isinstance(k, str)}
-    clean, bad = S.ai_accept(visa, raw, rules, lists)
-    sure = {k: v for k, v in clean.items() if k not in unsure}
-    s["aisug"] = {k: v for k, v in clean.items() if k in unsure and v != ""}
+    s["aisug"] = sug
     s["aibad"] = bad
     s["a"].update(sure)
     s["ai"] = sorted(set(s.get("ai") or []) | set(sure))
@@ -377,62 +390,81 @@ def answer_sheet(visa: str, a: dict, lists: dict) -> bytes:
 
 
 async def do_fill(update: Update, ctx):
-    from videx_fill import fill, FillError
     s = _sess(ctx)
     visa, a = s["visa"], s["a"]
-    _, lists = await _lists(visa)
     if S.next_question(visa, a) is not None:
         return await review(update, ctx)
-    wait = await _send(update, "⏳ Filling the VIDEX form… this takes about a minute."
-                       + ("\n(Another form is being filled first.)" if _fill_lock.locked() else ""))
-    msg = update.effective_message
+    await deliver_fill(ctx.bot, update.effective_chat.id, s["pid"], visa, a, _applicant(s))
+    s["cur"] = None
+
+
+def app_button(pid: int, label: str = "📱 Open VIDEX app"):
+    """Web App button for the mini app, or None when it is not configured (WEBAPP_URL)."""
+    from config import WEBAPP_ON, WEBAPP_URL
+    if not WEBAPP_ON:
+        return None
+    from telegram import WebAppInfo
+    return B(label, web_app=WebAppInfo(f"{WEBAPP_URL}/videx/?pid={pid}"))
+
+
+async def deliver_fill(bot, chat_id: int, pid: int, visa: str, a: dict, applicant: str, from_app: bool = False):
+    """Fills videx.diplo.de and sends the PDF + save file to the chat, or the failure report.
+    from_app: the request came from the mini app, so the fix buttons reopen the app instead of the chat flow."""
+    from videx_fill import fill, FillError
+    _, lists = await _lists(visa)
+    wait = await bot.send_message(chat_id, "⏳ Filling the VIDEX form… this takes about a minute."
+                                  + ("\n(Another form is being filled first.)" if _fill_lock.locked() else ""))
     surname = S.to_form_text(a.get("surname") or "VISA").replace(" ", "_")[:30]
     stamp = datetime.now(TZ).strftime("%Y%m%d")
     try:
         async with _fill_lock:
             res = await asyncio.to_thread(fill, S.FORMS[S.form_of(visa)]["url"], S.actions(visa, a))
     except FillError as e:
-        log.warning("[videx] fill failed for profile %s: %s problem(s)", s["pid"], len(e.problems))
-        await _report_failure(msg, visa, a, lists, str(e), e.problems, e.screenshot)
+        log.warning("[videx] fill failed for profile %s: %s problem(s)", pid, len(e.problems))
+        await _report_failure(bot, chat_id, pid, visa, a, lists, str(e), e.problems, e.screenshot, from_app)
         return
     except Exception:
-        log.exception("[videx] fill crashed for profile %s", s["pid"])
-        await _report_failure(msg, visa, a, lists, "Unexpected error while filling.", [], b"")
+        log.exception("[videx] fill crashed for profile %s", pid)
+        await _report_failure(bot, chat_id, pid, visa, a, lists, "Unexpected error while filling.", [], b"", from_app)
         return
     finally:
         try:
             await wait.delete()
         except Exception:
             pass
-    await msg.reply_document(res["pdf"], filename=f"VIDEX_{surname}_{stamp}.pdf",
-                             caption=(f"✅ VIDEX form for {_applicant(s)}.\nCheck every page, print it, sign it and "
-                                      "bring it to your appointment with your documents. Nothing was sent to the "
-                                      "embassy.")[:1000])
+    await bot.send_document(chat_id, res["pdf"], filename=f"VIDEX_{surname}_{stamp}.pdf",
+                            caption=(f"✅ VIDEX form for {applicant}.\nCheck every page, print it, sign it and "
+                                     "bring it to your appointment with your documents. Nothing was sent to the "
+                                     "embassy.")[:1000])
     if res.get("save"):
-        await msg.reply_document(res["save"], filename=res["save_name"] or f"VIDEX_{surname}.json",
-                                 caption="VIDEX save file. To change something by hand: videx.diplo.de → "
-                                         "“Daten importieren”.")
+        await bot.send_document(chat_id, res["save"], filename=res["save_name"] or f"VIDEX_{surname}.json",
+                                caption="VIDEX save file. To change something by hand: videx.diplo.de → "
+                                        "“Daten importieren”.")
     notes = [f"• {esc(field_label(visa, f))}: {esc(why)}" for f, why in res.get("problems") or []]
     if S._int(a.get("kids")) > S.MAX_KIDS:
         notes.append("• Only the first child is on the form: add the others by hand.")
     if notes:
-        await _send(update, "⚠️ Please check these on the PDF:\n" + "\n".join(notes))
-    s["cur"] = None
+        await bot.send_message(chat_id, "⚠️ Please check these on the PDF:\n" + "\n".join(notes), parse_mode="HTML")
 
 
-async def _report_failure(msg, visa, a, lists, text, problems, shot):
+async def _report_failure(bot, chat_id, pid, visa, a, lists, text, problems, shot, from_app=False):
     lines = [f"⚠️ <b>VIDEX could not be completed</b>\n{esc(text)}"]
     if problems:
         lines.append("\nFields:\n" + "\n".join(f"• <b>{esc(field_label(visa, f))}</b>: {esc(w)}"
                                                 for f, w in problems[:25]))
-    lines.append("\nFix the answer with ✏️ Edit and try again, or fill the form by hand with the answer sheet below.")
-    await msg.reply_text("\n".join(lines)[:4000], parse_mode="HTML",
-                         reply_markup=InlineKeyboardMarkup([[B("✏️ Edit an answer", callback_data="vx:e"),
-                                                             B("🔁 Try again", callback_data="vx:f")]]))
+    app = app_button(pid, "📱 Fix in the app") if from_app else None
+    if app:
+        lines.append("\nFix the answer in the app and create the PDF again, or fill the form by hand with the "
+                     "answer sheet below.")
+        kb = InlineKeyboardMarkup([[app]])
+    else:
+        lines.append("\nFix the answer with ✏️ Edit and try again, or fill the form by hand with the answer sheet below.")
+        kb = InlineKeyboardMarkup([[B("✏️ Edit an answer", callback_data="vx:e"), B("🔁 Try again", callback_data="vx:f")]])
+    await bot.send_message(chat_id, "\n".join(lines)[:4000], parse_mode="HTML", reply_markup=kb)
     if shot:
-        await msg.reply_document(shot, filename="videx_screen.png", caption="What the form showed.")
-    await msg.reply_document(answer_sheet(visa, a, lists), filename="videx_answers.txt",
-                             caption="All your answers, to fill the form by hand if needed.")
+        await bot.send_document(chat_id, shot, filename="videx_screen.png", caption="What the form showed.")
+    await bot.send_document(chat_id, answer_sheet(visa, a, lists), filename="videx_answers.txt",
+                            caption="All your answers, to fill the form by hand if needed.")
 
 
 # ------------------------------------------------------------------ text answers

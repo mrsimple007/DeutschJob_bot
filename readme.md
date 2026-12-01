@@ -186,6 +186,8 @@ All settings are environment variables, loaded from `.env`.
 | `DRY_RUN` | `1` sends all emails to `SMTP_USER` instead of employers | `1` |
 | `MAX_SHOW` | Maximum jobs shown per search | `10` |
 | `ARBEITNOW` | `0` turns the Arbeitnow source off | `1` |
+| `WEBAPP_URL` | Public HTTPS address of this process for the VIDEX mini app, e.g. `https://jobbot.up.railway.app`. Empty = no mini app | empty |
+| `PORT` / `WEBAPP_PORT` | Port the mini app listens on (Railway sets `PORT`) | `8080` |
 | `TEST_PROFILE_IDS` | Test profile ids (comma-separated, extra profiles are negative). Only these get Norway and Arbeitnow, and they are left out of admin "Send failed" alerts and the daily summary | empty |
 | `NAV_FEED_TOKEN` | Private consumer token for NAV's job feed (Norway). Empty = NAV's rotating public test token | empty |
 
@@ -286,7 +288,32 @@ to an embassy.
   and deleted by `/delete` or "Forget saved visa answers".
 - The web form has one child row: with more children the bot fills the first and says so.
 - Server setup: `pip install -r requirements.txt` and once `playwright install --with-deps chromium`.
-- Code: `videx_spec.py` (questions + validation), `videx_fill.py` (browser), `videx_bot.py` (Telegram flow).
+- Code: `videx_spec.py` (questions + validation), `videx_fill.py` (browser), `videx_bot.py` (Telegram flow),
+  `videx_web.py` + `webapp/` (mini app).
+
+### VIDEX mini app (📱 Open VIDEX app)
+
+A Telegram Web App opened from `/videx`. On one screen: upload documents (photos / PDF) and notes → 🧠 Read with
+AI → every answer grouped by section, editable, AI answers marked 🤖, missing ones in red, "show only what's
+missing" → Telegram's main button **Create PDF**. The PDF and save file arrive in the chat (same filler as the
+chat flow). The chat flow keeps working; both use the same saved answers.
+
+- Server: aiohttp inside the bot process (`videx_web.py`), started only when `WEBAPP_URL` is an `https://` URL.
+  It listens on `PORT` (Railway sets it) or `WEBAPP_PORT` (default 8080). Routes under `/videx/`, plus `/healthz`.
+- Security: every API call carries Telegram's signed `initData`, checked with the bot token (HMAC, max 24 h old);
+  the profile must belong to that Telegram user. Files are held in memory only until Gemini has read them
+  (max 8 files, 10 MB each, 40 MB total, JPG/PNG/WEBP/HEIC/PDF), 15 AI readings per profile per day.
+  No access log, no answer values in logs, strict CSP.
+- Interface in English or Uzbek (the account's bot language); question labels stay as on the official form.
+
+**Deploy on Railway:** service → Settings → Networking → *Generate Domain*. Set
+`WEBAPP_URL=https://<name>.up.railway.app` and redeploy. Railway sets `PORT`. Check `https://<name>.up.railway.app/healthz`.
+
+**Test locally with ngrok:** `ngrok http 8080` (or your free static ngrok domain), set
+`WEBAPP_URL=https://<id>.ngrok-free.app`, restart the bot. A changed ngrok address needs a restart and a new
+`/videx` message (the button carries the URL).
+
+No BotFather setting is needed: inline Web App buttons work in private chats with any HTTPS URL.
 
 ---
 

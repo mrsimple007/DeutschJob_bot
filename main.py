@@ -8,7 +8,20 @@ import autopilot
 import replies
 import sources
 from config import (TELEGRAM_TOKEN, SCAN_INTERVAL_S, SEND_INTERVAL_S, DIGEST_HOUR, TZ,
-                    REPLY_CHECK_INTERVAL_S, NAV_SYNC_INTERVAL_S, log)
+                    REPLY_CHECK_INTERVAL_S, NAV_SYNC_INTERVAL_S, WEBAPP_ON, log)
+
+
+async def post_init(app):
+    await h.setup_bot(app)
+    if WEBAPP_ON:                                    # VIDEX mini app (needs a public HTTPS WEBAPP_URL)
+        import videx_web
+        await videx_web.start(app)
+
+
+async def post_shutdown(app):
+    if WEBAPP_ON:
+        import videx_web
+        await videx_web.stop(app)
 
 
 def main():
@@ -16,7 +29,8 @@ def main():
         .concurrent_updates(True)
         .connect_timeout(20).read_timeout(30).write_timeout(30).pool_timeout(30)
         .get_updates_connect_timeout(20).get_updates_read_timeout(40)
-        .post_init(h.setup_bot)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
         .build())
 
     # ---- commands

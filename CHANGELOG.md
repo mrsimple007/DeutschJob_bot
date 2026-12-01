@@ -2,6 +2,14 @@
 
 ## 2026-12-01
 
+### Added (VIDEX mini app)
+- `/videx` → **📱 Open VIDEX app**: a Telegram Web App to upload documents, let the AI fill the form, check and edit
+  every answer on one screen and create the PDF (arrives in the chat). English / Uzbek. Served by the bot itself
+  (`videx_web.py`, `webapp/`), on when `WEBAPP_URL` is set (Railway domain or ngrok). Telegram `initData` auth,
+  profile ownership checks, upload limits. See `docs/changes/2026-12-01-videx-mini-app.md` and
+  `docs/adr/0005-videx-mini-app.md`.
+- Env: `WEBAPP_URL`, `PORT` / `WEBAPP_PORT`. Dependency: `aiohttp` (listed).
+
 ### Changed (interface)
 - /start shows a short hello, the main commands and the account's profiles (each opens its card). Everything else
   is in ⚙️ Settings. Menu buttons update the same message with ⬅️ Back. 📊 My applications (/history) replaces

@@ -114,3 +114,9 @@ REPLY_MAX_SCAN = 300                  # newest inbox messages scanned (headers o
 
 # ------------------------------------------------------------------ profiles
 MAX_PROFILES = 10                     # candidate profiles one Telegram account can manage
+
+# ---- VIDEX mini app (Telegram Web App). Off unless WEBAPP_URL is set.
+# WEBAPP_URL: public HTTPS base URL that reaches this process, e.g. https://jobbot.up.railway.app or an ngrok domain.
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+WEBAPP_PORT = int(os.getenv("PORT") or os.getenv("WEBAPP_PORT") or "8080")   # Railway sets PORT
+WEBAPP_ON = WEBAPP_URL.startswith("https://")

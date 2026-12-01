@@ -1,0 +1,47 @@
+# VIDEX mini app (Telegram Web App)
+
+## What
+- `/videx` shows **📱 Open VIDEX app** (when `WEBAPP_URL` is set) above the visa types. The chat flow is unchanged.
+- The app (`webapp/videx.html|css|js`): choose the visa type (remembered), upload photos / PDFs + notes, 🧠 Read
+  with AI, then every applicable question grouped by section with the right input (text, DD.MM.YYYY date, phone,
+  email, country with autocomplete, option buttons or a dropdown). 🤖 marks, AI suggestions with "Use", AI
+  readings that failed validation with the reason, errors under the field, "Not applicable" for optional
+  questions, "show only what's missing", progress bar. Telegram's main button shows "N answers left" (jumps to the
+  first missing one) or **Create PDF**. Telegram theme colours; English / Uzbek chrome.
+- Server (`videx_web.py`, aiohttp in the bot's event loop): `GET /videx/`, `/videx/static/*`,
+  `/videx/api/init|state`, `POST /videx/api/answer|analyse|fill|forget_ai`, `/healthz`.
+  All form logic stays server-side (`videx_spec.applicable/check/match_country`, `videx_bot.extract`); after
+  each answer the page gets the new state, so conditional questions appear and disappear exactly as in the chat.
+- `videx_bot.py`: `extract()` (AI reading, shared) and `deliver_fill()` (fill + send PDF / failure report with
+  the bot, shared) split out of the chat handlers; failure reports from the app offer "📱 Fix in the app".
+- `main.py`: starts / stops the server in `post_init` / `post_shutdown` when `WEBAPP_ON`.
+- Config: `WEBAPP_URL`, `PORT` / `WEBAPP_PORT`. Dependency: `aiohttp` (already installed with the bot's other
+  packages; now listed).
+
+## Security
+- Telegram `initData` HMAC check (bot token from env), max age 24 h, on every API call; profile ownership
+  (`tg_id == owner` or `owner_id == owner`) on every call (object-level access).
+- Uploads: MIME allow-list, 10 MB per file / 40 MB total / 8 files, read in chunks (stops early), request size
+  cap; files dropped from memory after reading. 15 AI readings / profile / day; one analysis or fill at a time.
+- Page: CSP (`script-src 'self' https://telegram.org`, no inline script/style), `nosniff`, `no-referrer`,
+  `no-store`. All server data is inserted with `textContent`. No access log (URLs carry profile ids); logs hold
+  keys and counts only, never answer values.
+- An open chat `/videx` session of the same profile is pointed at the app's saved answers, so it cannot
+  overwrite them.
+
+## How to test
+1. Railway: Settings → Networking → Generate Domain; set `WEBAPP_URL=https://<name>.up.railway.app`; redeploy;
+   open `/healthz`. Local: `ngrok http 8080`, `WEBAPP_URL=https://<id>.ngrok-free.app`, restart.
+2. `/videx` → 📱 Open VIDEX app → choose Language course → upload a passport photo (test data) + notes → 🧠.
+3. Edit fields; change "married" / "children" answers and watch questions appear / disappear.
+4. Fill everything → Create PDF → the PDF arrives in the chat.
+5. Open the page in a normal browser: it must say "Open this page from the bot" and every API call returns 401.
+
+Automated (scratchpad, fake data, placeholder bot token): `test_webapp.py` (signature: valid / tampered / old /
+wrong key; 401 / 403 for someone else's profile; answer validation, country by name, options, remove,
+not-applicable 409; upload type / size / empty / quota; AI marks; fill incomplete 409, started, PDF to the
+owner's chat for extra profiles; static path traversal), and the chat flow tests still pass.
+Not tested: a real Telegram client, a real Railway / ngrok deployment, Gemini quality on real documents.
+
+## Rollback
+Unset `WEBAPP_URL` (server and button disappear) or revert the commit. No schema change.

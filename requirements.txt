@@ -8,4 +8,5 @@ tzdata
 cryptography
 gspread
 fpdf2>=2.7
+aiohttp>=3.9          # VIDEX mini app server (videx_web.py)
 playwright>=1.45      # /videx: run `playwright install --with-deps chromium` once on the server
