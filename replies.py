@@ -37,16 +37,20 @@ BOUNCE_SUBJ = re.compile(r"undeliver|delivery status notification|delivery failu
                          r"failure notice|unzustellbar|nicht zugestellt|zustellung fehlgeschlagen", re.I)
 QUOTE_CUT = re.compile(r"\n\s*(?:-{2,}\s*(?:Original|Ursprüngliche)|Am .{5,120}schrieb|"
                        r"On .{5,120}wrote:|Von:\s|From:\s)", re.I)
+HREF_RE = re.compile(r"""<a\b[^>]*?href\s*=\s*["']?(https?://[^"'\s>]+)[^>]*>(.*?)</a>""", re.I | re.S)
 HEADER_FIELDS = "FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES DATE"
 MAX_BODIES = 50                   # bodies downloaded per check at most
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
-CATEGORY_OUTCOME = {"interview": "interview", "rejection": "rejected",
+CATEGORY_OUTCOME = {"interview": "interview", "portal": "portal", "rejection": "rejected",
                     "acknowledgement": "acknowledged", "other": "other"}
-SHEET_LABEL = {"interview": "Interview", "rejected": "Rejected", "bounced": "Bounced"}
+SHEET_LABEL = {"interview": "Interview", "portal": "Apply via portal", "rejected": "Rejected", "bounced": "Bounced"}
 FINAL = ("interview", "rejected", "bounced")
+# a later reply may replace the outcome only with one of the same or a higher rank
+RANK = {"acknowledged": 0, "other": 0, "portal": 1, "interview": 2, "rejected": 2, "bounced": 2}
 NOTIFY = {
     "interview": "🎉 <b>Interview invitation!</b>",
+    "portal": "🌐 <b>Apply via the company's career portal</b> (email applications are not accepted)",
     "rejected": "❌ <b>Rejection</b>",
     "acknowledged": "📨 <b>Receipt confirmed</b>",
     "other": "✉️ <b>Employer replied</b>",
@@ -148,6 +152,8 @@ def _body_text(msg) -> str:
             plain = txt
         elif ct == "text/html" and not htm:
             htm = txt
+    if not plain and htm:                                          # keep link targets: "text (url)"
+        htm = HREF_RE.sub(lambda m: f"{m.group(2)} ({m.group(1)})", htm)
     text = plain or clean_html(htm)
     text = QUOTE_CUT.split(text, maxsplit=1)[0]                    # drop the quoted application
     text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(">"))
@@ -217,8 +223,8 @@ def fetch_sync(u: dict, apps: list, since: date, seen: set) -> list:
 
 # ------------------------------------------------------------------ processing (async)
 def _should_set(cur: Optional[str], new: str) -> bool:
-    """Weak outcomes (acknowledged/other) never overwrite a final one."""
-    return new in FINAL or cur not in FINAL
+    """Weak outcomes (acknowledged/other) never overwrite 'portal' or a final one; 'portal' never overwrites a final one."""
+    return RANK.get(new, 0) >= RANK.get(cur, 0)
 
 
 async def _notify(ctx, u: dict, app: dict, outcome: str, summary: str, frm: str):
@@ -235,7 +241,7 @@ async def _notify(ctx, u: dict, app: dict, outcome: str, summary: str, frm: str)
 
 async def check_user(ctx, u: dict, notify_login_error: bool = True) -> dict:
     uid = u["tg_id"]
-    st = dict(apps=0, new=0, interview=0, rejected=0, acknowledged=0, other=0, bounced=0, error="")
+    st = dict(apps=0, new=0, interview=0, portal=0, rejected=0, acknowledged=0, other=0, bounced=0, error="")
     cutoff = datetime.now(timezone.utc) - timedelta(days=REPLY_LOOKBACK_DAYS)
     apps = await arun(db.sent_apps_since, uid, cutoff.isoformat())
     st["apps"] = len(apps)
@@ -280,12 +286,21 @@ async def check_user(ctx, u: dict, notify_login_error: bool = True) -> dict:
                 log.exception("[replies] classification failed for user %s app %s", uid, app["id"])
                 continue                          # not recorded -> retried next round
             outcome, summary = CATEGORY_OUTCOME[cls["category"]], cls["summary"]
+            if cls.get("link"):
+                summary = f"{summary} Portal: {cls['link']}".strip()
         if not await arun(db.add_reply, uid, it["message_id"], app["id"], outcome, it["date"]):
             continue                              # another check processed it meanwhile
         if outcome == "bounced" and app.get("to_email"):
             await arun(db.add_bad_email, app["to_email"], f"bounce for {app['refnr']}")
         if _should_set(app.get("outcome"), outcome):
-            await arun(db.set_outcome, app["id"], outcome, summary, it["date"])
+            try:
+                await arun(db.set_outcome, app["id"], outcome, summary, it["date"])
+            except Exception:                     # e.g. schema section 11 not run yet: keep the reply as 'other'
+                if outcome != "portal":
+                    raise
+                log.warning("[replies] outcome 'portal' rejected by the DB (run schema.sql section 11); "
+                            "stored as 'other' for app %s", app["id"])
+                await arun(db.set_outcome, app["id"], "other", summary, it["date"])
             app["outcome"] = outcome
             sheets.fire_outcome(uid, app["refnr"], SHEET_LABEL.get(outcome), summary)
         st["new"] += 1

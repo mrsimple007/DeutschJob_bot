@@ -241,3 +241,18 @@ create table if not exists deutschjob_feed_state (     -- feed cursors, e.g. k =
 alter table deutschjob_nav_ads    enable row level security;
 alter table deutschjob_feed_state enable row level security;
 notify pgrst, 'reload schema';
+
+-- 11. Reply outcome 'portal': the employer asks the candidate to apply through their career portal / online system.
+--     Run BEFORE deploying the code that writes it.
+--     Rollback: update deutschjob_applications set outcome = 'other' where outcome = 'portal';
+--               then re-create the constraint without 'portal'.
+alter table deutschjob_applications drop constraint if exists deutschjob_applications_outcome_check;
+alter table deutschjob_applications add constraint deutschjob_applications_outcome_check
+  check (outcome in ('acknowledged','interview','rejected','other','bounced','portal'));
+-- Optional one-off: move earlier "other" replies that asked for the portal to the new outcome.
+-- Check the rows with the select first.
+-- select id, title, employer, reply_summary from deutschjob_applications
+--  where outcome = 'other' and reply_summary ~* '(portal|online (application )?system|careers? (page|site|website)|apply online|resubmit|re-submit)';
+-- update deutschjob_applications set outcome = 'portal'
+--  where outcome = 'other' and reply_summary ~* '(portal|online (application )?system|careers? (page|site|website)|apply online|resubmit|re-submit)';
+notify pgrst, 'reload schema';

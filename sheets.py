@@ -12,9 +12,10 @@ from config import GOOGLE_SA_FILE, MASTER_SHEET_ID, TZ, log
 BASE = Path(__file__).resolve().parent
 HEADERS = ["Applied (Berlin)", "Job title", "Employer", "Email", "Job link",
            "Status", "Mode", "Outcome", "Notes", "Ref"]
-OUTCOMES = ["Waiting", "Interview", "Approved", "Rejected", "No response", "Bounced"]
+OUTCOMES = ["Waiting", "Apply via portal", "Interview", "Approved", "Rejected", "No response", "Bounced"]
 COLORS = {                      # RGB 0-1
     "Waiting":     (1.00, 0.95, 0.60),   # yellow
+    "Apply via portal": (0.62, 0.80, 0.98),   # blue: the client must apply on the company's website
     "Interview":   (0.72, 0.88, 0.72),   # green
     "Approved":    (0.45, 0.78, 0.50),   # stronger green
     "Rejected":    (0.96, 0.68, 0.68),   # red
@@ -99,17 +100,27 @@ def apply_colors(sh, ws) -> None:
     sh.batch_update({"requests": reqs})
 
 
+def _outcome_dropdown(ws) -> dict:
+    return {"setDataValidation": {   # dropdown for the Outcome column (H)
+        "range": {"sheetId": ws.id, "startRowIndex": 1, "startColumnIndex": 7, "endColumnIndex": 8},
+        "rule": {"condition": {"type": "ONE_OF_LIST",
+                               "values": [{"userEnteredValue": o} for o in OUTCOMES]},
+                 "showCustomUi": True, "strict": False}}}
+
+
+def refresh_rules(sh, ws) -> None:
+    """Brings an existing tab's Outcome dropdown and colors up to date (e.g. after a new outcome is added)."""
+    sh.batch_update({"requests": [_outcome_dropdown(ws)]})
+    apply_colors(sh, ws)
+
+
 def _format_new_tab(sh, ws) -> None:
     ws.append_row(HEADERS)
     ws.freeze(rows=1)
     ws.format("A1:J1", {"textFormat": {"bold": True}})
     ws.format("J:J", {"numberFormat": {"type": "TEXT"}})
     sh.batch_update({"requests": [
-        {"setDataValidation": {   # dropdown for the Outcome column (H)
-            "range": {"sheetId": ws.id, "startRowIndex": 1, "startColumnIndex": 7, "endColumnIndex": 8},
-            "rule": {"condition": {"type": "ONE_OF_LIST",
-                                   "values": [{"userEnteredValue": o} for o in OUTCOMES]},
-                     "showCustomUi": True, "strict": False}}},
+        _outcome_dropdown(ws),
         {"updateDimensionProperties": {   # hide the Ref column (J)
             "range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 9, "endIndex": 10},
             "properties": {"hiddenByUser": True}, "fields": "hiddenByUser"}},
@@ -127,6 +138,10 @@ def _ensure_tab(email: str):
     by_title = {w.title: w for w in sh.worksheets()}
     if title in by_title:
         ws = by_title[title]
+        try:                         # once per process per tab: the dropdown and colors may be from an older version
+            refresh_rules(sh, ws)
+        except Exception:
+            log.warning("[sheets] could not refresh rules of %s", title, exc_info=True)
     elif "Applications" in by_title:
         ws = by_title["Applications"]
         ws.update_title(title)
@@ -206,7 +221,7 @@ def sync_user(uid: int) -> int:
                 ws = _ensure_tab(sender)
                 _upsert(ws, items)
                 try:
-                    apply_colors(_master(), ws)
+                    refresh_rules(_master(), ws)
                 except Exception:
                     log.warning("[sheets] could not apply colors to %s", sender, exc_info=True)
         except Exception:

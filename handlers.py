@@ -21,7 +21,8 @@ from collections import defaultdict
 DONE_STATES = ("sent", "queued", "sending", "applied_manual")
 STATUS_ICON = {"draft": "📝", "queued": "⏳", "sending": "📤", "sent": "✅", "failed": "⚠️",
                "cancelled": "✖", "applied_manual": "✅"}
-OUTCOME_ICON = {"interview": "🎉", "rejected": "❌", "acknowledged": "📨", "other": "✉️", "bounced": "⚠️"}
+OUTCOME_ICON = {"interview": "🎉", "portal": "🌐", "rejected": "❌", "acknowledged": "📨", "other": "✉️",
+                "bounced": "⚠️"}
 import math
 from telegram import BotCommand, BotCommandScopeChat
 
@@ -571,7 +572,7 @@ async def replies_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             + "\nWhen ON, I look at the sender and subject of new mails in this inbox (read-only: "
               "nothing is marked, moved or deleted). Only replies that match one of your applications "
               "are opened and summarized with Google's Gemini. You get a message for interviews, "
-              "rejections and bounced addresses, and your sheet's Outcome column updates itself.")
+              "rejections, \"apply via our career portal\" requests and bounced addresses, and your sheet's Outcome column updates itself.")
     cv_mail = ((user.get("profile") or {}).get("email") or "").strip().lower()
     if cv_mail and cv_mail != user["smtp_user"].lower():
         text += (f"\n\nℹ️ Your CV lists {cv_mail}. With tracking ON, new applications ask employers "

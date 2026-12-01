@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01
+
+### Added (reply tracking)
+- New reply outcome **Apply via portal** (`portal`): the employer asks for the application through their career
+  portal or online system. Shown with 🌐 in Telegram (with the portal link when the email has one) and as a blue
+  "Apply via portal" Outcome in the sheet. Schema section 11. See `docs/changes/2026-12-01-reply-portal-outcome.md`.
+
 ## 2026-11-30
 
 ### Changed (applications)
