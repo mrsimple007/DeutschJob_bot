@@ -209,20 +209,58 @@ MAX_SHOW=10
 
 ## Bot commands
 
+### Menu
+
+`/start` shows a short hello, the main commands and the account's profiles. Each profile is a button that
+opens its card (auto on/off, limit, ⚡ Apply now, ⚙️ Settings, delete).
+
+```
+👋 Hello Aziz! I find jobs in Germany, write a cover letter for each one and send the application from your own email.
+
+Main commands
+/search – find jobs
+/run – search and send applications now
+/profiles – all profiles
+/history – my applications and replies
+/videx – German visa form
+/start – this message
+
+👥 Your profiles (2)
+⭐ Aziz Karimov · 🟢 2/15 today · 📍 🇩🇪 Berlin
+• Dilnoza Rahimova · ⚪ auto off · 📍 🇩🇪 all of Germany · ⚠️ no email
+[ ⭐ 🟢 Aziz Karimov ]
+[ ⚪ Dilnoza Rahimova ]
+[ ➕ New profile ] [ ⚙️ Settings ]
+```
+
+⚙️ Settings holds everything else: auto mode and limit, location, email, reply tracking, CV, letter language,
+note, attachments, profiles, interface language and delete. Buttons on these screens update the same message
+(with ⬅️ Back); results such as job lists, letters and notifications still arrive as new messages.
+
+The interface is in **English or Uzbek (Latin)**, chosen on the first `/start` and changeable in ⚙️ Settings →
+🌐 Language. Notifications for every profile of an account use the account's language. Texts are in `i18n.py`.
+
+### Commands
+
+The Telegram `/` menu lists `/start`, `/search`, `/run`, `/profiles`, `/history` and `/videx` (with Uzbek
+descriptions for Telegram apps set to Uzbek). All other commands still work when typed:
+
 | Command | Description |
 |---|---|
-| `/start` | Show help |
+| `/start` | Hello, main commands, profiles (first time: choose the interface language) |
+| `/profiles` | All profiles with details: open, switch active, auto on/off, limit |
+| `/history` | My applications: numbers, latest applications, employer replies |
 | *(send a PDF/DOCX)* | Upload and parse a CV |
-| `/profile` | Show the parsed profile |
-| `/location` | Countries (🇩🇪 / 🇳🇴, toggle) and city buttons |
-| `/location Berlin` | Search near a German city |
-| `/location clear` | Search all of Germany (default) |
 | `/search` | Find jobs and show them with buttons |
-| `/auto on\|off` | *(planned)* turn auto mode on or off |
-| `/auto limit N` | *(planned)* daily application limit, 1-10 |
-| `/note <text>` | *(planned)* add context for letters |
-| `/delete` | *(planned)* delete all stored data |
+| `/run` | Search and send applications now |
 | `/videx` | Fill the official German visa form (VIDEX) for the active profile and get the barcode PDF |
+| `/auto on\|off\|limit N` | Auto mode |
+| `/location Berlin` · `/location clear` | Search near a German city / all of Germany |
+| `/sender you@gmail.com <app password>` | Connect the email account applications are sent from |
+| `/note <text>` · `/note clear` | Context for letters |
+| `/replies on\|off\|check\|imap <host>` | Employer reply tracking |
+| `/profile`, `/files`, `/language`, `/stats`, `/delete` | Same screens as in ⚙️ Settings / 📊 My applications |
+| `/admin`, `/sheet` | Admins only |
 
 Buttons under each job: **Apply**, **Open**, **Skip**. Under a letter draft: **Send**, **Rewrite**, **Cancel** (email jobs) or **Open application page**, **Rewrite**, **Mark as applied** (web-form jobs).
 

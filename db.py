@@ -317,6 +317,13 @@ def list_profiles(owner: int) -> list:
     return r.data
 
 
+def set_ui_lang(owner: int, lang: str) -> None:
+    """Interface language for a Telegram account: stored on its own row and on all its profiles,
+    so notifications for any profile use it."""
+    update_user(owner, ui_lang=lang)
+    sb.table(T_USERS).update({"ui_lang": lang}).eq("owner_id", owner).execute()
+
+
 def create_profile(owner: int) -> int:
     import random
     for _ in range(5):

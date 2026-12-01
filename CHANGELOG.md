@@ -2,6 +2,14 @@
 
 ## 2026-12-01
 
+### Changed (interface)
+- /start shows a short hello, the main commands and the account's profiles (each opens its card). Everything else
+  is in ⚙️ Settings. Menu buttons update the same message with ⬅️ Back. 📊 My applications (/history) replaces
+  the separate /stats and /history texts.
+- The `/` command menu lists /start, /search, /run, /profiles, /history, /videx; all others still work when typed.
+- **Uzbek (Latin) interface**, chosen on the first /start or in ⚙️ Settings → 🌐 Language; notifications follow it.
+  Schema section 12. See `docs/changes/2026-12-01-interface-menus-uzbek.md` and `docs/adr/0004-menus-and-interface-language.md`.
+
 ### Added (reply tracking)
 - New reply outcome **Apply via portal** (`portal`): the employer asks for the application through their career
   portal or online system. Shown with 🌐 in Telegram (with the portal link when the email has one) and as a blue

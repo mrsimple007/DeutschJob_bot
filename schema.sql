@@ -256,3 +256,33 @@ alter table deutschjob_applications add constraint deutschjob_applications_outco
 -- update deutschjob_applications set outcome = 'portal'
 --  where outcome = 'other' and reply_summary ~* '(portal|online (application )?system|careers? (page|site|website)|apply online|resubmit|re-submit)';
 notify pgrst, 'reload schema';
+
+-- 12. Interface language (en / uz) per Telegram account, copied to its profiles; stats view counts portal replies.
+--     Rollback: alter table deutschjob_users drop column ui_lang;  (then re-run section 5's view)
+alter table deutschjob_users
+  add column if not exists ui_lang text check (ui_lang in ('en', 'uz'));
+drop view if exists deutschjob_client_stats;
+create view deutschjob_client_stats as
+select
+  u.tg_id,
+  u.profile->>'full_name'  as name,
+  u.smtp_user              as sender,
+  u.auto_on,
+  count(*) filter (where a.status = 'sent'
+        and a.sent_at >= date_trunc('day', now() at time zone 'Europe/Berlin')
+                         at time zone 'Europe/Berlin')   as sent_today,
+  count(*) filter (where a.status = 'sent')              as sent_total,
+  count(*) filter (where a.status = 'queued')            as queued,
+  count(*) filter (where a.status = 'failed')            as failed,
+  count(*) filter (where a.status = 'applied_manual')    as web_applied,
+  count(*) filter (where a.outcome = 'interview')        as interviews,
+  count(*) filter (where a.outcome = 'rejected')         as rejections,
+  count(*) filter (where a.outcome = 'bounced')          as bounced,
+  count(*) filter (where a.outcome = 'portal')           as portals,
+  max(a.sent_at)                                         as last_sent
+from deutschjob_users u
+left join deutschjob_applications a on a.tg_id = u.tg_id
+group by u.tg_id;
+alter view deutschjob_client_stats set (security_invoker = on);
+revoke all on deutschjob_client_stats from anon, authenticated;
+notify pgrst, 'reload schema';

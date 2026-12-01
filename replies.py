@@ -10,7 +10,8 @@ from email.header import decode_header, make_header
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Optional
 
-import crypto, db, sheets
+import crypto, db, sheets, i18n
+from i18n import t
 from db import arun, now_iso
 from jobs import clean_html
 from llm import classify_reply_sync
@@ -48,14 +49,7 @@ SHEET_LABEL = {"interview": "Interview", "portal": "Apply via portal", "rejected
 FINAL = ("interview", "rejected", "bounced")
 # a later reply may replace the outcome only with one of the same or a higher rank
 RANK = {"acknowledged": 0, "other": 0, "portal": 1, "interview": 2, "rejected": 2, "bounced": 2}
-NOTIFY = {
-    "interview": "🎉 <b>Interview invitation!</b>",
-    "portal": "🌐 <b>Apply via the company's career portal</b> (email applications are not accepted)",
-    "rejected": "❌ <b>Rejection</b>",
-    "acknowledged": "📨 <b>Receipt confirmed</b>",
-    "other": "✉️ <b>Employer replied</b>",
-    "bounced": "⚠️ <b>Not delivered</b> (address doesn't exist). Auto mode won't use it again.",
-}
+# notification headline per outcome: i18n key "nt.<outcome>"
 
 
 # ------------------------------------------------------------------ helpers
@@ -229,9 +223,11 @@ def _should_set(cur: Optional[str], new: str) -> bool:
 
 async def _notify(ctx, u: dict, app: dict, outcome: str, summary: str, frm: str):
     uid = u["tg_id"]
-    text = (f"👤 <b>{esc(db.profile_name(u))}</b>\n{NOTIFY[outcome]}\n{esc(app.get('title'))} · {esc(app.get('employer'))}"
+    ui = i18n.of(u)
+    text = (f"👤 <b>{esc(db.profile_name(u))}</b>\n{t(ui, 'nt.' + outcome)}\n{esc(app.get('title'))} · {esc(app.get('employer'))}"
             + (f"\n<i>{esc(summary)}</i>" if summary and outcome != "bounced" else "")
-            + (f"\nFrom: {esc(frm)}" if frm and outcome != "bounced" else f"\nTo: {esc(app.get('to_email'))}"))
+            + ("\n" + t(ui, "nt.from", x=esc(frm)) if frm and outcome != "bounced"
+               else "\n" + t(ui, "nt.to", x=esc(app.get("to_email")))))
     try:
         await ctx.bot.send_message(db.chat_id(u), text[:4000], parse_mode="HTML",
                                    disable_notification=outcome == "acknowledged")
@@ -260,8 +256,7 @@ async def check_user(ctx, u: dict, notify_login_error: bool = True) -> dict:
         if notify_login_error and not u.get("imap_error"):
             try:
                 await ctx.bot.send_message(db.chat_id(u), f"👤 {db.profile_name(u)}\n"
-                                           "📬 Reply tracking could not log in to the mailbox "
-                                           f"({imap_host_for(u)}). Check /replies.")
+                                           + t(i18n.of(u), "nt.imap_login", host=imap_host_for(u)))
             except Exception:
                 pass
         await arun(db.update_user, uid, imap_error=err)

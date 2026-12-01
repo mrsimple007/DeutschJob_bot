@@ -9,6 +9,8 @@ import db, mailer
 from db import arun
 from jobs import is_bad_email
 import sources
+import i18n
+from i18n import t
 from llm import write_letter_sync, letter_lang, LETTER_LANGS
 from letters import job_url
 from matching import quick_info
@@ -24,10 +26,11 @@ def who_tag(u) -> str:
     return f"👤 <b>{esc(db.profile_name(u))}</b>\n"
 
 
-def job_line(job: dict, letter) -> str:
-    """'🔗 Job ad · 🇬🇧 English letter' line for Telegram messages (HTML)."""
-    lang = LETTER_LANGS.get((letter or {}).get("lang") or "de", LETTER_LANGS["de"])
-    return f'🔗 <a href="{esc(job_url(job))}">Job ad</a> · {lang} letter'
+def job_line(job: dict, letter, ui=None) -> str:
+    """'🔗 Job ad · 🇬🇧 English letter' line for Telegram messages (HTML), in the interface language `ui`."""
+    code = (letter or {}).get("lang") or "de"
+    return (f'🔗 <a href="{esc(job_url(job))}">{t(ui, "job_ad")}</a> · '
+            f'{i18n.letter_label(code if code in LETTER_LANGS else "de", ui)} {t(ui, "letter_word")}')
 
 
 def cb(action: str, refnr: str, pid: int) -> str:
@@ -130,12 +133,14 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
 async def notify_queued(ctx, u, job, letter, send_after):
     uid = u["tg_id"]
     when = send_after.astimezone(TZ).strftime("%H:%M")
-    text = (f"{who_tag(u)}🤖 <b>Auto-apply queued</b>\n{esc(job['title'])} · {esc(job['employer'])}\n"
-            f"{job_line(job, letter)}\n"
-            f"Not before {when} (Berlin). Sends only Mon-Fri {WORK_START}:00-{WORK_END}:00.\n\n"
+    ui = i18n.of(u)
+    text = (f"{who_tag(u)}{t(ui, 'nt.queued')}\n{esc(job['title'])} · {esc(job['employer'])}\n"
+            f"{job_line(job, letter, ui)}\n"
+            f"{t(ui, 'nt.when', when=when, start=WORK_START, end=WORK_END)}\n\n"
             f"<b>{esc(letter['subject'])}</b>\n\n{esc(letter['body'])}"
-            + (f"\n\n✉️ <b>Email text</b>\n{esc(letter['email'])}" if letter.get("email") else ""))
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("✖ Cancel", callback_data=cb("cancel", job["refnr"], uid))]])
+            + (f"\n\n{t(ui, 'nt.email_text')}\n{esc(letter['email'])}" if letter.get("email") else ""))
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(t(ui, "dr.btn_cancel"),
+                                                     callback_data=cb("cancel", job["refnr"], uid))]])
     try:
         await ctx.bot.send_message(db.chat_id(u), text[:4000], parse_mode="HTML", reply_markup=kb,
                                    disable_web_page_preview=True)
@@ -214,9 +219,10 @@ async def send_one(ctx, row: dict) -> str:
         await arun(db.mark_sent, app_id, row["to_email"], msg_id)
         sheets.fire(uid, refnr)
         _retries.pop(app_id, None)
-        extra = " (DRY RUN: sent to yourself)" if DRY_RUN else ""
-        msg = (f"✅ Auto-sent: {esc(row['title'])} · {esc(row['employer'])}\n→ {esc(sent_to)}{extra}\n"
-               f"{job_line(job, row.get('letter'))}")
+        ui = i18n.of(user)
+        extra = t(ui, "dr.dry") if DRY_RUN else ""
+        msg = (t(ui, "nt.sent", job=f"{esc(row['title'])} · {esc(row['employer'])}") + f"\n→ {esc(sent_to)}{extra}\n"
+               f"{job_line(job, row.get('letter'), ui)}")
         status = "ok"
     except Exception as e:
         n = _retries.get(app_id, 0) + 1
@@ -228,14 +234,15 @@ async def send_one(ctx, row: dict) -> str:
                 return "transient"                           # silent: no user/admin spam
         log.exception("[auto] send failed for application %s", app_id)
         _retries.pop(app_id, None)
+        ui = i18n.of(user)
         if delivered:   # mail went out but DB update failed: don't mark failed (would invite a resend)
-            msg = (f"✅ Auto-sent: {esc(row['title'])} · {esc(row['employer'])}\n"
-                   f"{job_line(job, row.get('letter'))}")
+            msg = (t(ui, "nt.sent", job=f"{esc(row['title'])} · {esc(row['employer'])}") + "\n"
+                   f"{job_line(job, row.get('letter'), ui)}")
             status = "ok"
         else:
             await arun(db.mark_failed, app_id, str(e))
-            msg = (f"⚠️ Auto-send failed: {esc(row['title'])} · {esc(row['employer'])}\n{esc(str(e)[:200])}\n"
-                   f"{job_line(job, row.get('letter'))}")
+            msg = (t(ui, "nt.failed", job=f"{esc(row['title'])} · {esc(row['employer'])}")
+                   + f"\n{esc(str(e)[:200])}\n{job_line(job, row.get('letter'), ui)}")
             if uid not in TEST_PROFILE_IDS:                  # test profiles: owner's chat only
                 await notify_admins(ctx, f"⚠️ <b>Send failed</b> for {esc(who)} ({uid})\n"
                                          f"{esc(row['title'])} · {esc(row['employer'])}\n{esc(str(e)[:300])}")
