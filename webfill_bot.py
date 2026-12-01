@@ -9,7 +9,7 @@ from pathlib import Path
 
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup
 
-import db, letters, sheets, sources, storage, webfill
+import db, letters, sheets, sites, sources, storage, webfill
 from db import arun, now_iso
 from i18n import t, of as ui_of
 from config import WEBFILL, DRY_RUN, log
@@ -128,27 +128,34 @@ def _blocked_text(reason: str, ui) -> str:
                   "geo": "wf.geo"}.get(reason, "wf.no_submit"))
 
 
-async def run_one(bot, user: dict, job: dict, letter: dict, url: str, mode: str) -> str:
+async def run_one(bot, user: dict, job: dict, letter: dict, url: str, mode: str, quiet: bool = False) -> str:
     """Prepare one form and, in auto mode, submit when allowed. Sends the messages.
-    Returns 'sent' | 'wait' | 'blocked' | 'failed'."""
+    quiet: batch runs (auto mode, /webtest) report blocked / failed sites only in the summary, not one by one.
+    Returns 'sent' | 'wait' | 'blocked:<reason>' | 'failed'."""
     from autopilot import in_work_window
     pid, chat, ui = user["tg_id"], db.chat_id(user), ui_of(user)
     docs = await asyncio.to_thread(_docs_sync, user, job, letter)
     try:
         res = await webfill.prepare(url, user.get("profile") or {}, letter, job, user.get("note") or "", docs, pid)
     except webfill.Blocked as e:
-        kb = InlineKeyboardMarkup([[B(t(ui, "wf.btn_open"), url=e.url or url)]])
-        await bot.send_message(chat, f"{_job_line(job)}\n{_blocked_text(e.reason, ui)}", parse_mode="HTML", reply_markup=kb)
-        await arun(db.set_status, pid, job["refnr"], "skipped" if mode == "auto" else "draft", ["draft"],
+        await sites.record(url, e.reason, e.url)
+        if not quiet:
+            kb = InlineKeyboardMarkup([[B(t(ui, "wf.btn_open"), url=e.url or url)]])
+            await bot.send_message(chat, f"{_job_line(job)}\n{_blocked_text(e.reason, ui)}", parse_mode="HTML",
+                                   reply_markup=kb)
+        await arun(db.set_status, pid, job["refnr"], "skipped" if quiet or mode == "auto" else "draft", ["draft"],
                    error=f"website: {e.reason}")
-        return "blocked"
+        return f"blocked:{e.reason}"
     except Exception as e:
-        log.warning("[webfill] %s failed: %s", job["refnr"], type(e).__name__)
-        kb = InlineKeyboardMarkup([[B(t(ui, "wf.btn_open"), url=url)]])
-        await bot.send_message(chat, f"{_job_line(job)}\n{t(ui, 'wf.failed')}", parse_mode="HTML", reply_markup=kb)
-        if mode == "auto":
+        log.warning("[webfill] %s failed: %s", job["refnr"], type(e).__name__, exc_info=True)
+        await sites.record(url, "failed")
+        if not quiet:
+            kb = InlineKeyboardMarkup([[B(t(ui, "wf.btn_open"), url=url)]])
+            await bot.send_message(chat, f"{_job_line(job)}\n{t(ui, 'wf.failed')}", parse_mode="HTML", reply_markup=kb)
+        if quiet or mode == "auto":
             await arun(db.set_status, pid, job["refnr"], "skipped", ["draft"], error="website: failed")
         return "failed"
+    await sites.record(url, "ok", res.get("url") or url, sites.ats_of(res.get("url") or url))
     _owner_of_sid[res["sid"]] = (pid, job["refnr"], mode)
     if mode == "auto" and res["auto_ok"] and not DRY_RUN and in_work_window():
         out = await webfill.submit(res["sid"], pid)
@@ -253,29 +260,158 @@ async def on_webfill(update, ctx):
 
 
 # ------------------------------------------------------------------ auto mode
-async def auto_run(bot, user: dict, jobs: list):
-    """Background: website forms for auto mode, one after another. Letters are written first."""
+REASON_LABEL = {"login": "login", "captcha": "CAPTCHA", "bot_check": "bot check / blocked", "geo": "country block",
+                "no_form": "no form found", "no_submit": "no send button", "incomplete": "form not finished",
+                "failed": "error", "gone": "job ad removed", "unreachable": "site down"}
+
+
+async def auto_run(bot, user: dict, jobs: list, preview: bool = False, target: int = None):
+    """Background: website forms one after another, until `target` forms are filled (default: all jobs).
+    Each site is checked first: site memory (sites.verdict), a plain HTTP check (webfill.precheck, ~1 s), then the
+    browser (webfill.probe: no AI, no letter); the letter is written only for sites with a usable form. preview=True (/webtest): never submits by itself; every form comes back with ✅ Submit / ✖ Skip."""
+    from collections import Counter
     from llm import write_letter_sync, letter_lang
-    counts = {"sent": 0, "wait": 0, "blocked": 0, "failed": 0}
+    mode = "manual" if preview else "auto"
+    target = target or len(jobs)
+    pid = user["tg_id"]
+    counts, reasons, tried, known = Counter(), Counter(), 0, 0
+    await sites.load()
     for job in jobs:
+        if counts["sent"] + counts["wait"] >= target:
+            break
+        url = apply_url(job) or job.get("url")
+        if sites.verdict(url):                          # learnt during this run (e.g. a second job on that site)
+            known += 1
+            continue
+        tried += 1
+        try:
+            pre = await webfill.precheck(url)
+            form_url = await webfill.probe(url)
+        except webfill.Blocked as e:
+            reasons[e.reason] += 1
+            await sites.record(url, e.reason, e.url)
+            await arun(db.upsert_app, pid, job, status="skipped", mode=mode, error=f"website: {e.reason}")
+            continue
+        except Exception as e:
+            log.warning("[webfill] probe %s failed: %s", job["refnr"], type(e).__name__)
+            reasons["failed"] += 1
+            await sites.record(url, "failed")
+            await arun(db.upsert_app, pid, job, status="skipped", mode=mode, error="website: failed")
+            continue
+        ats = sites.ats_of(form_url) or pre.get("ats")
+        if ats:
+            log.info("[webfill] %s: form on %s (%s)", job["refnr"], sites.host(form_url), ats)
         try:
             letter = await asyncio.to_thread(write_letter_sync, user["profile"], job, user.get("note"), None,
                                              letter_lang(user))
         except Exception:
             log.warning("[webfill] letter failed for %s", job["refnr"], exc_info=True)
+            reasons["failed"] += 1
             continue
-        row = await arun(db.upsert_app, user["tg_id"], job, status="draft", mode="auto", letter=letter, error=None)
+        row = await arun(db.upsert_app, pid, job, status="draft", mode=mode, letter=letter, error=None)
         if not row:
             continue
         try:
-            counts[await run_one(bot, user, job, letter, apply_url(job) or job.get("url"), "auto")] += 1
+            out = await run_one(bot, user, job, letter, form_url, mode, quiet=True)
         except Exception:
-            log.exception("[webfill] auto run failed for %s", job["refnr"])
-            counts["failed"] += 1
-    if any(counts.values()):
+            log.exception("[webfill] run failed for %s", job["refnr"])
+            out = "failed"
+        if out.startswith("blocked:"):
+            reasons[out.split(":", 1)[1]] += 1
+        elif out == "failed":
+            reasons["failed"] += 1
+        else:
+            counts[out] += 1
+    blocked = sum(reasons.values())
+    log.info("[webfill] run for %s: tried %d, sent %d, waiting %d, skipped %s, known-bad sites not tried %d", pid,
+             tried, counts["sent"], counts["wait"], dict(reasons), known)
+    if tried:
+        lines = [t(ui_of(user), "wf.auto_summary", sent=counts["sent"], wait=counts["wait"], blocked=blocked)]
+        if reasons:
+            lines.append("Skipped: " + ", ".join(f"{n} {REASON_LABEL.get(r, r)}" for r, n in reasons.most_common()))
+        if counts["sent"] + counts["wait"] < target:
+            lines.append(f"Tried {tried} website jobs; {counts['sent'] + counts['wait']} of {target} forms could be "
+                         "filled. Run /webtest again later for more.")
         try:
-            await bot.send_message(db.chat_id(user), t(ui_of(user), "wf.auto_summary", sent=counts["sent"],
-                                                       wait=counts["wait"], blocked=counts["blocked"] + counts["failed"]))
+            await bot.send_message(db.chat_id(user), "\n".join(lines))
         except Exception:
             pass
-    log.info("[webfill] auto run for %s: %s", user["tg_id"], counts)
+    return counts, reasons
+
+
+def pick(cands: list, target: int) -> tuple:
+    """Batch-run candidates (already sorted by score, one per employer): sites that keep failing are dropped, sites
+    that worked before come first, at most TRY_FACTOR per wanted form. Call sites.load() first.
+    Returns (picked, {reason: n} of the dropped)."""
+    kept, dropped = sites.order([j for j in cands if apply_url(j)], apply_url)
+    return kept[:min(MAX_TRIES, TRY_FACTOR * target)], dropped
+
+
+# ------------------------------------------------------------------ /webtest: try N website jobs, preview only
+WEBTEST_MAX = 10
+TRY_FACTOR, MAX_TRIES = 4, 40          # sites tried per wanted form, at most
+_webtest_running: set = set()
+
+
+async def webtest_cmd(update, ctx):
+    """/webtest [N]: fills the website forms of N (default 5, max 10) new jobs without email for the active
+    profile, one after another. Nothing is submitted without a ✅ Submit tap."""
+    from handlers import current_pid
+    from matching import quick_info
+    say = update.effective_message.reply_text
+    pid = await current_pid(update, ctx)
+    user = await arun(db.get_user, pid)
+    if not user or not user.get("profile") or not user.get("cv_path"):
+        return await say("Send your CV first.")
+    if not allowed(user):
+        why = ("WEBFILL is off in .env." if WEBFILL == "off" else
+               f"This profile ({pid}) is not in TEST_PROFILE_IDS in .env. Add it there (comma-separated), or set "
+               "WEBFILL=all, then restart the bot.")
+        return await say(f"Website forms are not on for this profile.\n{why}")
+    if pid in _webtest_running or webfill._lock.locked():
+        return await say(t(ui_of(user), "wf.busy"))
+    arg = (ctx.args or ["5"])[0]
+    n = max(1, min(WEBTEST_MAX, int(arg) if arg.isdigit() else 5))
+    msg = await say(f"🔎 Looking for jobs that are applied for on a website ({db.profile_name(user)})…")
+    try:
+        jobs = await sources.find_for_user(user)
+    except Exception as e:
+        return await msg.edit_text(f"Search failed: {type(e).__name__}")
+    known = set(await arun(db.known_refnrs, pid))
+    cands, employers = [], set()
+    for j in jobs:
+        if j["refnr"] in known or j.get("email") or not apply_url(j):
+            continue
+        ekey = db.employer_key(j.get("employer"))
+        if ekey in employers:
+            continue
+        employers.add(ekey)
+        quick_info(user["profile"], j)
+        cands.append(j)
+    cands.sort(key=lambda j: j.get("score", 0), reverse=True)
+    await sites.load()
+    picked, dropped = pick(cands, n)                              # many sites block: try more to fill n forms
+    skipped = (f" {sum(dropped.values())} skipped: their site blocked or had no form the last times."
+               if dropped else "")
+    if not picked:
+        return await msg.edit_text(f"No new website jobs found among {len(jobs)} jobs.{skipped} Try another city or "
+                                   "job title, or /webtest later.")
+    await msg.edit_text(f"🤖 Found {len(cands)} website jobs.{skipped} I check them one by one and fill the first {n} that "
+                        f"have a usable form (I may try up to {len(picked)}; sites with login, CAPTCHA or no form are "
+                        "skipped). Each filled form comes back with a screenshot and ✅ Submit / ✖ Skip: nothing is "
+                        "sent without your tap.")
+    log.info("[webfill] /webtest for %s: target %d, %d candidate(s) of %d", pid, n, len(picked), len(cands))
+    _webtest_running.add(pid)
+
+    async def run():
+        try:
+            await auto_run(ctx.bot, user, picked, preview=True, target=n)
+        finally:
+            _webtest_running.discard(pid)
+
+    t_ = asyncio.get_running_loop().create_task(run())
+    _webtest_tasks.add(t_)
+    t_.add_done_callback(_webtest_tasks.discard)
+
+
+_webtest_tasks: set = set()

@@ -21,6 +21,19 @@ for noisy in ("httpx", "httpcore", "telegram", "hpack", "postgrest", "supabase",
               "google_genai", "fontTools"):
     logging.getLogger(noisy).setLevel(logging.WARNING)
 log = logging.getLogger("jobbot")
+# Also to logs/bot.log (rotating, 5 x 2 MB, git-ignored) so problems can be read after the fact.
+# LOG_FILE= (empty) turns it off. The log holds keys, ids and counts, never answer values or passwords.
+_LOG_FILE = os.getenv("LOG_FILE", "logs/bot.log").strip()
+if _LOG_FILE:
+    try:
+        from logging.handlers import RotatingFileHandler
+        _lf = Path(_LOG_FILE) if Path(_LOG_FILE).is_absolute() else Path(__file__).resolve().parent / _LOG_FILE
+        _lf.parent.mkdir(parents=True, exist_ok=True)
+        _fh = RotatingFileHandler(_lf, maxBytes=2_000_000, backupCount=5, encoding="utf-8")
+        _fh.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-7s | %(name)s | %(message)s", "%Y-%m-%d %H:%M:%S"))
+        logging.getLogger().addHandler(_fh)
+    except OSError:
+        log.warning("could not open the log file %s", _LOG_FILE)
 
 MASTER_SHEET_ID = os.getenv("MASTER_SHEET_ID", "")
 

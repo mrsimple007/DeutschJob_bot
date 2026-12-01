@@ -8,3 +8,6 @@ service_account.json
 *-*.json
 .DS_Store
 *.pkl
+
+# bot log (config.LOG_FILE)
+logs/

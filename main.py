@@ -66,6 +66,7 @@ def main():
     app.add_handler(CallbackQueryHandler(h.on_sender, pattern=r"^snd:"))
     import webfill_bot
     app.add_handler(CallbackQueryHandler(webfill_bot.on_webfill, pattern=r"^wf(go|ok|no):"))
+    app.add_handler(CommandHandler("webtest", webfill_bot.webtest_cmd))   # pilot: try N website forms, preview only
 
     # ---- buttons: every handler has its own pattern, so none of them swallows another's callbacks
     app.add_handler(CallbackQueryHandler(h.on_menu, pattern=r"^menu:"))

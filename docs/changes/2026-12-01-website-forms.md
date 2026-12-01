@@ -38,6 +38,18 @@
 - Norwegian button words added (søk her, gå til søknad, neste, send søknad, takk for din søknad).
 - `WEBFILL_PER_SCAN` env, default 5 (was fixed at 3); still within the daily limit and the employer cooldown.
 
+## Real-site run (fake candidate, real Gemini, nothing submitted), after the fixes
+27 job sites (one per site), target 5: **4 forms filled** (mein-pflegejob, bewerbung.jobs, jobs-oberlausitz,
+crabster). Skipped: 10 no form found, 5 bot check / firewall / Forbidden, 4 country block (the run was from
+Uzbekistan), 1 CAPTCHA, 1 login, 1 form without a send step, 1 timeout (AI overloaded; the AI mapping now has a
+90 s limit). The first run, before these fixes, filled 2 of 12. Roughly 1 in 6 website jobs gives a fillable form
+from Uzbekistan; `/webtest` therefore tries up to 4× the wanted number (max 40).
+
+## /webtest
+`/webtest [N]` (1–10, default 5) picks N new website jobs of the active profile (no email, a web route, one per
+employer, best match first) and fills them one after another in preview mode: nothing is submitted without
+✅ Submit. Useful because in auto mode email jobs use the daily limit first. Not in the / menu.
+
 ## Facts the AI may use
 CV profile (name, email, phone, city, languages, experience, education), the cover letter, the profile **note**
 (put salary, start date, address, work permit, salutation there: the AI uses them only from there) and the job.

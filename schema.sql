@@ -293,3 +293,20 @@ alter table deutschjob_users drop constraint if exists deutschjob_users_daily_li
 alter table deutschjob_users add constraint deutschjob_users_daily_limit_check
   check (daily_limit between 1 and 60);
 notify pgrst, 'reload schema';
+
+-- 14. Site memory for website application forms (sites.py): one row per website host, no personal data.
+--     Batch runs skip hosts that keep blocking and try hosts that worked before first.
+--     Rollback: drop table deutschjob_webfill_sites;  (the bot then keeps the memory in-process only)
+create table if not exists deutschjob_webfill_sites (
+  host         text primary key,
+  ok_n         int  not null default 0,          -- forms found here
+  hard_n       int  not null default 0,          -- bot check / country block / login / CAPTCHA in a row since last ok
+  soft_n       int  not null default 0,          -- no form / no send button / error in a row since last ok
+  last_reason  text,
+  ats          text,                             -- application system seen here (personio, softgarden, ...)
+  updated_at   timestamptz not null default now()
+);
+alter table deutschjob_webfill_sites enable row level security;
+notify pgrst, 'reload schema';
+-- Which application systems the bot meets (for deciding which ones get exact fill rules):
+--   select ats, count(*) as sites, sum(ok_n) as forms from deutschjob_webfill_sites group by ats order by 2 desc;

@@ -20,10 +20,16 @@ MAX_STEPS = 5                   # pages of a multi-step form
 SESSION_S = 30 * 60             # a prepared form waits this long for ✅ Submit
 MAX_SESSIONS = 3                # open browser pages waiting for a decision (memory)
 ALLOW_LOCAL = False             # tests only: allow 127.0.0.1
+PLAN_WAIT_S = 90                # max seconds for the AI field mapping of one form step
 
 APPLY_RE = re.compile(r"\b(jetzt|online|direkt|hier)\s+bewerben\b|\bzur\s+bewerbung\b|\bbewerbung\s+starten\b|"
                       r"\bapply(\s+now|\s+online|\s+for\s+this\s+job)?\b|\bbewerben\b|\bjetzt\s+starten\b|"
                       r"\bsøk\s+(her|nå|på\s+(stillingen|jobben))\b|\bgå\s+til\s+søknad", re.I)
+FORWARD_RE = re.compile(r"\b(direkt\s+)?zum\s+(job|stellenangebot|angebot|arbeitgeber)\b|\bzur\s+(stelle|stellenanzeige|"
+                        r"original(anzeige)?|anzeige)\b|\bweiter\s+zu(m|r)\s+(job|stelle|anzeige|bewerbung|arbeitgeber)\b|"
+                        r"\b(express|schnell|kurz|online|direkt|mobile?)[- ]?bewerbung\b|\bbewerbung\s+(senden|abgeben)\b|"
+                        r"\b(view|go\s+to)\s+(the\s+)?(job|original)\b|\boriginal(anzeige|-?stellenanzeige)?\b", re.I)
+APPLY_HREF_RE = re.compile(r"/bewerb|bewerbung|/apply|apply[?/=]|/candidate|/application", re.I)
 NEXT_RE = re.compile(r"^\s*(weiter|nächster\s+schritt|next|continue|fortfahren|weiter\s+zu|neste|fortsett)\b", re.I)
 SUBMIT_RE = re.compile(r"(bewerbung\s+)?(ab)?senden|abschicken|einreichen|\bsubmit\b|send\s+application|"
                        r"jetzt\s+bewerben|\bbewerben\b|\bapply\b|send\s+søknad", re.I)
@@ -34,6 +40,8 @@ COOKIE_REJECT_RE = re.compile(r"^\s*(nur\s+(notwendige|essenzielle|erforderliche
 BOT_CHECK_RE = re.compile(r"sicherheitsüberprüfung\s+wird\s+durchgeführt|verifying\s+you\s+are\s+human|"
                           r"checking\s+(if\s+the\s+site\s+connection\s+is\s+secure|your\s+browser)|just\s+a\s+moment|"
                           r"access\s+denied|zugriff\s+verweigert|are\s+you\s+a\s+robot", re.I)
+FORBIDDEN_RE = re.compile(r"^\s*(403\s*)?forbidden\b|you\s+don.t\s+have\s+permission|access\s+denied|"
+                          r"zugriff\s+verweigert|request\s+blocked|ihre\s+anfrage\s+wurde\s+blockiert", re.I)
 GEO_RE = re.compile(r"not\s+available\s+in\s+your\s+(country|region)|in\s+ihrem\s+land\s+nicht\s+verfügbar", re.I)
 COOKIE_ACCEPT_RE = re.compile(r"^\s*(alle\s+akzeptieren|akzeptieren|accept(\s+all)?|zustimmen|einverstanden|"
                               r"alle\s+zulassen|allow\s+all|ok|verstanden)\s*$", re.I)
@@ -55,13 +63,27 @@ _FIELDS_JS = r"""() => {
     if (!t && e.getAttribute('aria-labelledby'))
       t = e.getAttribute('aria-labelledby').split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
     if (!t) t = e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || '';
-    if (!t) { let p = e.parentElement;
-      for (let i = 0; i < 3 && p && !t; i++) { const c = p.querySelector('label, legend, .label, .form-label');
-        if (c && !c.contains(e)) t = c.innerText; p = p.parentElement; } }
+    if (!t) {                     // nearest label BEFORE the field that does not belong to another field
+      let p = e.parentElement;
+      for (let i = 0; i < 3 && p && !t; i++) {
+        const before = [...p.querySelectorAll('label, legend, .label, .form-label')].filter(c =>
+          !c.contains(e) && (c.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          !c.querySelector('input, select, textarea') && (!c.htmlFor || c.htmlFor === e.id));
+        const c = before[before.length - 1];
+        if (c) {                  // skip it if another field sits between that label and this one
+          const between = [...p.querySelectorAll('input, select, textarea')].some(o => o !== e &&
+            (c.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+            (o.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) && o.type !== 'hidden');
+          if (!between) t = c.innerText;
+        }
+        p = p.parentElement;
+      }
+    }
     return txt(t || e.name || '');
   };
   let n = window.__wfN || 0;
-  const out = [], radios = {};
+  const out = [], radios = {}, forms = [...document.forms];
+  const SEARCH = /such|search|stichwort|jobtitel|berufsbezeichnung|plz oder ort|ort,? plz|stadt,? ort|umkreis|radius|filter/i;
   for (const e of document.querySelectorAll('input, select, textarea')) {
     const type = (e.getAttribute('type') || (e.tagName === 'SELECT' ? 'select' : e.tagName === 'TEXTAREA' ? 'textarea' : 'text')).toLowerCase();
     if (['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password'].includes(type)) continue;
@@ -70,17 +92,21 @@ _FIELDS_JS = r"""() => {
     if (!e.dataset.wf) e.dataset.wf = 'f' + (n++);
     const label = labelOf(e);
     const req = e.required || e.getAttribute('aria-required') === 'true' || /\*\s*$|\*\s/.test(label);
+    const form = e.form ? forms.indexOf(e.form) : -1;
+    const search = type === 'search' || !!e.closest('[role=search]') || SEARCH.test(label) ||
+                   /^(q|query|search|s|keyword|what|where|location|radius)$/i.test(e.name || '');
     if (type === 'radio') {
       const g = e.name || e.dataset.wf;
       const fs = e.closest('fieldset, [role=radiogroup]');
       const q = fs ? txt((fs.querySelector('legend, [id$=label], .label') || {}).innerText || fs.getAttribute('aria-label')) : '';
-      if (!radios[g]) radios[g] = { id: e.dataset.wf, kind: 'radio', label: q || txt(e.name), required: req, options: [], value: null };
+      if (!radios[g]) radios[g] = { id: e.dataset.wf, kind: 'radio', label: q || txt(e.name), required: req, options: [],
+                                    value: null, form, search: false };
       radios[g].options.push([e.dataset.wf, label]);
       radios[g].required = radios[g].required || req;
       if (e.checked) radios[g].value = e.dataset.wf;
       continue;
     }
-    const f = { id: e.dataset.wf, kind: type, label, name: txt(e.name), required: req,
+    const f = { id: e.dataset.wf, kind: type, label, name: txt(e.name), required: req, form, search,
                 value: type === 'checkbox' ? e.checked : type === 'file' ? (e.files && e.files.length ? 'file' : '') : txt(e.value) };
     if (type === 'select') f.options = [...e.options].filter(o => o.value !== '').map(o => [o.value, txt(o.text)]).slice(0, 300);
     if (type === 'file') { f.accept = e.accept || ''; f.multiple = e.multiple; }
@@ -107,7 +133,7 @@ _BUTTONS_JS = r"""() => {
   return out;
 }"""
 
-_EMPTY_REQUIRED_JS = r"""() => [...document.querySelectorAll('[data-wf]')].filter(e =>
+_EMPTY_REQUIRED_JS = r"""(ids) => [...document.querySelectorAll('[data-wf]')].filter(e => (!ids || ids.includes(e.dataset.wf)) &&
   (e.required || e.getAttribute('aria-required') === 'true') && (
     (e.type === 'checkbox' && !e.checked) ||
     (e.type === 'radio' && !document.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`)) ||
@@ -255,8 +281,10 @@ async def _blocked(page) -> Optional[str]:
         head = ""
     if GEO_RE.search(head):
         return "geo"                                     # the site blocks the server's country
-    if BOT_CHECK_RE.search(head) and len(head) < 1500:
-        return "bot_check"                               # Cloudflare & co.: never bypassed
+    if (BOT_CHECK_RE.search(head) or FORBIDDEN_RE.search(head)) and len(head) < 1500:
+        return "bot_check"                               # Cloudflare, firewalls, "Forbidden": never bypassed
+    if re.search(r"/firewall|challenge-platform|/cdn-cgi/challenge", page.url, re.I):
+        return "bot_check"
     for frame in page.frames:
         try:
             if await frame.locator('input[type="password"]').filter(visible=True).count():
@@ -268,16 +296,48 @@ async def _blocked(page) -> Optional[str]:
     return None
 
 
+_NAME_RE = re.compile(r"vorname|nachname|first\s*name|last\s*name|surname|full\s*name|\bname\b|fornavn|etternavn", re.I)
+
+
+def _score(group: list) -> int:
+    """How much a group of fields looks like a job application (vs. a job search or newsletter box)."""
+    s = 0
+    for f in group:
+        lab = f"{f.get('label', '')} {f.get('name', '')}"
+        if f.get("search"):
+            s -= 4
+        elif f["kind"] == "email" or re.search(r"e-?mail|e-post", lab, re.I):
+            s += 3
+        elif f["kind"] == "file":
+            s += 3
+        elif _NAME_RE.search(lab):
+            s += 2
+        elif f["kind"] == "tel" or re.search(r"telefon|phone|mobil", lab, re.I):
+            s += 1
+    return s
+
+
+def app_fields(fields: list) -> list:
+    """Fields of the application form only: the <form> (or the loose fields) that looks most like an application.
+    Search boxes and newsletter forms on the same page are left out. [] = no application form here."""
+    groups = {}
+    for f in fields:
+        groups.setdefault(f.get("form", -1), []).append(f)
+    best = max(groups.values(), key=_score, default=[])
+    if _score(best) < 3:
+        return []
+    return [f for f in best if not f.get("search")]
+
+
 async def _form_frame(page):
-    """(frame, fields) of the frame with the most form fields (forms are often in an iframe)."""
+    """(frame, application fields) of the frame with the best application form (forms are often in an iframe)."""
     best, best_fields = None, []
     for frame in page.frames:
         try:
-            fields = await frame.evaluate(_FIELDS_JS)
+            fields = app_fields(await frame.evaluate(_FIELDS_JS))
         except Exception:
             continue
-        useful = [f for f in fields if f["kind"] not in ("checkbox",)]
-        if len(useful) > len([f for f in best_fields if f["kind"] != "checkbox"]):
+        if _score(fields) > _score(best_fields):
             best, best_fields = frame, fields
     return best, best_fields
 
@@ -289,8 +349,36 @@ async def _settle(page):
         pass
 
 
+_NOT_APPLY_RE = re.compile(r"initiativ|tipps?|ratgeber|bewerbermarkt|muster|vorlage|bewerbungs(training|foto|mappe)|"
+                           r"merken|teilen|share|alert|newsletter|login|anmelden|registrier", re.I)
+
+
+def _apply_candidates(buttons: list) -> list:
+    """Buttons / links that lead to the application, best first: clear apply buttons, then 'Bewerben',
+    then links whose address says apply, then 'zum Job / Original' links on job boards."""
+    out = []
+    for b in buttons:
+        txt, href = b["text"], b.get("href") or ""
+        if len(txt) > 45 or _NOT_APPLY_RE.search(txt):
+            continue
+        if re.search(r"(jetzt|online|direkt|hier)\s+bewerben|zur\s+bewerbung|apply\s+now|bewerbung\s+starten|søk\s+her",
+                     txt, re.I):
+            rank = 0
+        elif APPLY_RE.search(txt):
+            rank = 1
+        elif APPLY_HREF_RE.search(href) and not href.startswith("mailto:"):
+            rank = 2
+        elif FORWARD_RE.search(txt):
+            rank = 3
+        else:
+            continue
+        out.append((rank, b["tag"] not in ("a", "button"), b))
+    return [b for _, _, b in sorted(out, key=lambda x: (x[0], x[1]))]
+
+
 async def _open_form(ctx, url: str):
-    """Opens the URL and follows 'Apply' links/buttons (also into new tabs) until a form with fields shows up."""
+    """Opens the URL and follows 'Apply' links/buttons (also into new tabs) until an application form shows up."""
+    tried = set()
     page = await ctx.new_page()
     await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     await _settle(page)
@@ -300,7 +388,7 @@ async def _open_form(ctx, url: str):
         if why:
             raise Blocked(why, page.url, await _shot(page))
         frame, fields = await _form_frame(page)
-        if frame and sum(1 for f in fields if f["kind"] not in ("checkbox", "radio")) >= 2:
+        if frame and fields:
             return page, frame
         if hop == MAX_HOPS:
             break
@@ -310,10 +398,9 @@ async def _open_form(ctx, url: str):
                 buttons = await fr.evaluate(_BUTTONS_JS)
             except Exception:
                 continue
-            cands = [b for b in buttons if APPLY_RE.search(b["text"]) and len(b["text"]) <= 40]
-            cands.sort(key=lambda b: (not re.search(r"jetzt|online|apply now|zur bewerbung", b["text"], re.I),
-                                      b["tag"] != "a" and b["tag"] != "button"))
+            cands = [b for b in _apply_candidates(buttons) if (page.url, b["text"]) not in tried]
             for b in cands[:2]:
+                tried.add((page.url, b["text"]))
                 loc = fr.locator(f'[data-wb="{b["id"]}"]')
                 try:
                     async with ctx.expect_page(timeout=4000) as new:
@@ -369,7 +456,7 @@ def plan_sync(fields: list, profile: dict, letter: dict, job: dict, note: str, a
               .replace("{body}", ((letter or {}).get("body") or "")[:6000])
               .replace("{attachments}", ", ".join(attachments) or "none")
               .replace("{fields}", json.dumps(slim, ensure_ascii=False)))
-    data = llm.gemini_json(prompt, label="webfill-plan")
+    data = llm.gemini_json(prompt, label="webfill-plan", deadline_s=PLAN_WAIT_S)   # overloaded AI: give up, don't hang
     if isinstance(data, list) and data:
         data = data[0]
     return data if isinstance(data, dict) else {}
@@ -482,7 +569,7 @@ async def prepare(url: str, profile: dict, letter: dict, job: dict, note: str, d
             att_names = [n for n, _, _ in docs.get("attachments", [])]
             while True:
                 steps += 1
-                fields = await frame.evaluate(_FIELDS_JS)
+                fields = app_fields(await frame.evaluate(_FIELDS_JS)) or await frame.evaluate(_FIELDS_JS)
                 todo = [f for f in fields if _needs_value(f)]
                 plan = await asyncio.to_thread(plan_sync, todo, profile, letter, job, note, att_names)
                 values, files, sure = _clean_plan(plan, todo)
@@ -496,7 +583,7 @@ async def prepare(url: str, profile: dict, letter: dict, job: dict, note: str, d
                 for fid, kinds in files.items():
                     if fid not in failed:
                         filled.append((by[fid]["label"] or "Upload", ", ".join(kinds), True))
-                empty = set(await frame.evaluate(_EMPTY_REQUIRED_JS))
+                empty = set(await frame.evaluate(_EMPTY_REQUIRED_JS, [f["id"] for f in fields]))
                 missing += [(by.get(x) or {"label": x})["label"] or x for x in empty]
                 why = await _blocked(page)               # e.g. a CAPTCHA that appears only on the last step
                 if why:
@@ -516,7 +603,11 @@ async def prepare(url: str, profile: dict, letter: dict, job: dict, note: str, d
             sid = uuid.uuid4().hex[:12]
             _sessions[sid] = {"ctx": ctx, "page": page, "frame": frame, "submit": bid, "t": time.time(),
                               "pid": pid, "refnr": job.get("refnr"), "url": page.url}
-            auto_ok = not missing and not unsure and bool(filled)
+            # auto-submit only if the employer can reach the candidate (email, or name + phone) through this form
+            labels = " ".join(lab for lab, _, _ in filled)
+            reach = bool(re.search(r"e-?mail|e-post", labels, re.I)) or (
+                bool(_NAME_RE.search(labels)) and bool(re.search(r"telefon|phone|mobil", labels, re.I)))
+            auto_ok = not missing and not unsure and bool(filled) and reach
             log.info("[webfill] %s: prepared, %d field(s), %d missing, %d unsure, %d step(s), auto_ok=%s",
                      job.get("refnr"), len(filled), len(missing), len(unsure), steps, auto_ok)
             return {"sid": sid, "url": page.url, "filled": filled, "missing": missing, "unsure": unsure,
@@ -529,6 +620,85 @@ async def prepare(url: str, profile: dict, letter: dict, job: dict, note: str, d
             log.warning("[webfill] %s: prepare failed", job.get("refnr"), exc_info=True)
             await ctx.close()
             raise
+
+
+async def probe(url: str) -> str:
+    """Quick check without AI or letter: does this link lead to an application form the bot may fill?
+    Returns the URL of the page with the form, or raises Blocked. Nothing is typed."""
+    async with _lock:
+        ctx = await _new_ctx()
+        try:
+            page, _ = await _open_form(ctx, url)
+            return page.url
+        finally:
+            await ctx.close()
+
+
+PRECHECK_S = 12                 # whole quick check, all redirects
+PRECHECK_BYTES = 400_000        # enough HTML to see blocks and the application system
+_ua: Optional[str] = None
+_TAG_RE = re.compile(r"<script\b.*?</script>|<style\b.*?</style>|<[^>]+>", re.I | re.S)
+
+
+async def _user_agent() -> str:
+    """The bot browser's own User-Agent, so the quick check sees the site as the browser will (read once)."""
+    global _ua
+    if _ua is None:
+        async with _lock:
+            if _ua is None:
+                ctx = await _new_ctx()
+                try:
+                    _ua = await (await ctx.new_page()).evaluate("() => navigator.userAgent")
+                finally:
+                    await ctx.close()
+    return _ua
+
+
+async def precheck(url: str) -> dict:
+    """Plain HTTP check before the browser (about 1 s instead of 10-20 s). Raises Blocked only on clear signs:
+    'gone' (404 / 410), 'unreachable' (no DNS / connection), 'geo' (451 or a country-block text) and 'bot_check'
+    (Cloudflare challenge or a bot-check page). Anything unclear (timeouts, a bare 403, 5xx, JavaScript-only
+    pages) is left to the browser. Returns {"url": final URL, "status": int | None, "ats": name | None}."""
+    import aiohttp
+    from yarl import URL
+    import sites
+    headers = {"User-Agent": await _user_agent(), "Accept-Language": "de-DE,de;q=0.9,en;q=0.8"}
+    cur, status, body = url, None, ""
+    try:
+        timeout = aiohttp.ClientTimeout(total=PRECHECK_S)
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as http:
+            for _ in range(6):                                    # follows redirects itself: each hop is checked
+                u = urlparse(cur)
+                if u.scheme not in ("http", "https") or (_private_host(u.hostname) and not ALLOW_LOCAL):
+                    raise Blocked("no_form", cur)                   # same rule as the browser guard
+                async with http.get(cur, allow_redirects=False) as r:
+                    status = r.status
+                    if status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                        cur = str(r.url.join(URL(r.headers["Location"])))
+                        continue
+                    if r.headers.get("cf-mitigated", "").lower() == "challenge":
+                        raise Blocked("bot_check", cur)
+                    raw = await r.content.read(PRECHECK_BYTES)
+                    body = raw.decode(r.charset or "utf-8", errors="replace")
+                    break
+    except Blocked:
+        raise
+    except aiohttp.ClientConnectorError:
+        raise Blocked("unreachable", cur)
+    except Exception as e:                                        # timeout, TLS, protocol: let the browser try
+        log.info("[webfill] precheck %s: %s, browser decides", urlparse(cur).hostname, type(e).__name__)
+        return {"url": cur, "status": None, "ats": sites.ats_of(cur)}
+    text = re.sub(r"\s+", " ", _TAG_RE.sub(" ", body)).strip()
+    if status in (404, 410):
+        raise Blocked("gone", cur)
+    if status == 451 or GEO_RE.search(text[:3000]):
+        raise Blocked("geo", cur)
+    if status in (403, 429, 503) and (BOT_CHECK_RE.search(text[:1500]) or "challenge-platform" in body
+                                      or "cf-chl" in body):
+        raise Blocked("bot_check", cur)
+    if len(text) < 1500 and BOT_CHECK_RE.search(text) and re.search(r"challenge|captcha|cf-|turnstile", body, re.I):
+        raise Blocked("bot_check", cur)
+    return {"url": cur, "status": status, "ats": sites.ats_of(cur, body)}
 
 
 async def submit(sid: str, pid: int) -> dict:
@@ -553,7 +723,7 @@ async def submit(sid: str, pid: int) -> dict:
             elif frame.is_detached():
                 ok = None
             else:
-                ok = None if not await frame.evaluate(_EMPTY_REQUIRED_JS) else False
+                ok = None if not await frame.evaluate(_EMPTY_REQUIRED_JS, None) else False
             log.info("[webfill] %s: submitted, confirmed=%s", s["refnr"], ok)
             return {"ok": ok, "screenshot": shot, "url": page.url}
         finally:

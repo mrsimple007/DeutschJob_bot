@@ -8,7 +8,7 @@ import sheets
 import db, mailer
 from db import arun
 from jobs import is_bad_email
-import sources
+import sites, sources
 import i18n
 from i18n import t
 from llm import write_letter_sync, letter_lang, LETTER_LANGS
@@ -139,21 +139,23 @@ async def scan_user(ctx: ContextTypes.DEFAULT_TYPE, u: dict, immediate: bool = F
     # website application forms (pilot, webfill_bot.allowed): in the work window or on ⚡ Run now
     if remaining > 0 and web_cands and (immediate or in_work_window()):
         import webfill_bot                            # imported here: only needed when there are website jobs
-        if webfill_bot.allowed(u):
+        target = min(remaining, WEBFILL_PER_SCAN)          # forms to fill; more sites are tried (many block)
+        if webfill_bot.allowed(u) and target > 0:
             web_cands = [j for j in web_cands if webfill_bot.apply_url(j)]   # BA page only = needs a BA login
             web_cands.sort(key=lambda j: j["score"], reverse=True)
-            picked = []
+            one_each = []
             for job in web_cands:
                 ekey = db.employer_key(job["employer"])
                 if ekey in recent:
                     continue
                 recent.add(ekey)
-                picked.append(job)
-                if len(picked) >= min(remaining, WEBFILL_PER_SCAN):
-                    break
+                one_each.append(job)
+            await sites.load()
+            picked, dropped = webfill_bot.pick(one_each, target)     # skips sites that keep blocking
+            st["web_known_bad"] = sum(dropped.values())
             if picked:
-                st["web"] = len(picked)
-                t = asyncio.get_running_loop().create_task(webfill_bot.auto_run(ctx.bot, u, picked))
+                st["web"] = target
+                t = asyncio.get_running_loop().create_task(webfill_bot.auto_run(ctx.bot, u, picked, target=target))
                 _web_tasks.add(t)
                 t.add_done_callback(_web_tasks.discard)
     return st

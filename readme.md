@@ -58,7 +58,7 @@ Searching costs **no AI tokens**. Gemini is called only for CV parsing (once per
 | Per-user Gmail OAuth or domain sending | Designed |
 | `/note` command (extra context for letters) | Planned |
 | `/delete` command (GDPR data removal) | Planned |
-| Browser automation for web forms (Playwright) | Planned, later |
+| Browser automation for web forms (Playwright) | Pilot (`WEBFILL`, `/webtest`), with site memory and a quick HTTP check |
 
 ---
 
@@ -264,6 +264,7 @@ descriptions for Telegram apps set to Uzbek). All other commands still work when
 | `/note <text>` · `/note clear` | Context for letters |
 | `/replies on\|off\|check\|imap <host>` | Employer reply tracking |
 | `/profile`, `/files`, `/language`, `/stats`, `/delete` | Same screens as in ⚙️ Settings / 📊 My applications |
+| `/webtest [N]` | Website forms pilot: fill N (max 10) website-job forms, preview only (needs `WEBFILL` on for the profile) |
 | `/admin`, `/sheet` | Admins only |
 
 Buttons under each job: **Apply**, **Open**, **Skip**. Under a letter draft: **Send**, **Rewrite**, **Cancel** (email jobs) or **Open application page**, **Rewrite**, **Mark as applied** (web-form jobs).
@@ -425,6 +426,17 @@ Schedule:
 
 - `scan_all`: every 3 hours
 - `send_due`: every minute
+
+Website forms (pilot) in batch runs (auto mode, `/webtest`) check each site in three steps, cheapest first:
+1. **Site memory** (`sites.py`, table `deutschjob_webfill_sites`, schema section 14): hosts that blocked twice in
+   a row (bot check, country block, login, CAPTCHA, down) or had no usable form 4 times in a row are skipped for
+   14 days; hosts that worked before are tried first. A tap on "🤖 Fill the website form" always tries.
+2. **Quick HTTP check** (`webfill.precheck`, about 1 s): removed ads (404), unreachable sites, country blocks and
+   Cloudflare challenges are skipped without opening the browser. Unclear cases go on to the browser.
+3. **Browser check** (`webfill.probe`), then the letter and the AI fill only for sites with a usable form.
+
+The memory also records the application system (Personio, softgarden, JOIN, ...) per site:
+`select ats, count(*), sum(ok_n) from deutschjob_webfill_sites group by ats order by 2 desc;`
 
 Consent is required before enabling auto mode and is stored with a timestamp. Auto mode letters are not reviewed by a human before the cancel window ends, so letter quality will sometimes be mediocre. Keep the limits and the review window.
 

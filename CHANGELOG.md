@@ -2,6 +2,35 @@
 
 ## 2026-12-01
 
+### Added (website forms: site memory + quick check)
+- **Site memory** (`sites.py`, schema section 14): batch runs skip websites that blocked twice in a row (bot
+  check, country block, login, CAPTCHA, down) or had no usable form 4 times in a row, for 14 days, and try sites
+  that worked before first. Skipped sites no longer use up tries. Works in memory only until section 14 is run.
+- **Quick HTTP check** before the browser (`webfill.precheck`, ~1 s instead of 10–20 s): removed job ads (404),
+  unreachable sites, country blocks and Cloudflare challenges are skipped without opening Chromium.
+- The application system behind each site (Personio, softgarden, JOIN, Recruitee, ...) is logged and stored, to
+  decide later which systems get exact fill rules.
+
+### Fixed (website forms, from a run on real sites)
+- `/webtest` and auto mode keep trying website jobs until N forms are filled (up to 4× N sites, max 40). Each
+  site is checked first without AI or letter (`webfill.probe`); blocked sites are skipped quietly and summed up
+  ("Skipped: 6 no form found, 3 bot check / blocked, 2 country block, 1 login").
+- Job search boxes on job boards were taken for the application form; only forms that look like an application
+  (email / name / upload, no search fields) are used now.
+- More "apply" wordings and links ("Direkt zum Job", "Express Bewerbung", links to …/bewerben, …/apply); tips,
+  initiative and newsletter links are not followed.
+- Firewall pages and bare "Forbidden" pages are reported as blocked.
+- Fields without their own label took the first label of the whole box (name typed twice); now the nearest label
+  before the field.
+- Auto-submit also needs a way for the employer to reach the candidate (email, or name + phone) in the form.
+- The AI field mapping gives up after 90 s (an overloaded Gemini made one form hang for 4 minutes).
+- The bot also writes its log to `logs/bot.log` (rotating, git-ignored; `LOG_FILE=` empty turns it off).
+
+### Added (website forms test)
+- `/webtest [N]` (N = 1–10, default 5): fills the website forms of N new jobs without email for the active profile,
+  one after another, **preview only** (screenshot + ✅ Submit / 🔗 Open / ✖ Skip, never submitted by itself). Says
+  why when website forms are not on for the profile (`WEBFILL`, `TEST_PROFILE_IDS`).
+
 ### Changed (daily limit)
 - Daily limit up to **60** (buttons 5 / 15 / 30 / 60). Schema section 13 (run it first; until then choosing more
   than 30 shows a clear message instead of failing silently).

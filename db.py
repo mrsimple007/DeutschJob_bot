@@ -120,6 +120,26 @@ def state_set(k: str, v: Optional[str]) -> None:
     sb.table(T_STATE).upsert({"k": k, "v": v, "updated_at": now_iso()}, on_conflict="k").execute()
 
 
+T_SITES = "deutschjob_webfill_sites"
+
+
+def sites_all() -> list:
+    """Site memory for website forms (sites.py): one row per host, no personal data."""
+    out, start = [], 0
+    while True:
+        r = sb.table(T_SITES).select("*").range(start, start + 999).execute()
+        out += r.data or []
+        if len(r.data or []) < 1000:
+            return out
+        start += 1000
+
+
+def site_upsert(rows: list) -> None:
+    keep = ("host", "ok_n", "hard_n", "soft_n", "last_reason", "ats", "updated_at")
+    if rows:
+        sb.table(T_SITES).upsert([{k: r.get(k) for k in keep} for r in rows], on_conflict="host").execute()
+
+
 def nav_upsert(rows: list) -> None:
     """rows: [{"uuid": str, "data": dict}]"""
     if rows:
