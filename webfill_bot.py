@@ -365,7 +365,8 @@ async def webtest_cmd(update, ctx):
         return await say("Send your CV first.")
     if not allowed(user):
         why = ("WEBFILL is off in .env." if WEBFILL == "off" else
-               f"This profile ({pid}) is not in TEST_PROFILE_IDS in .env. Add it there (comma-separated), or set "
+               f"This profile ({pid}) is not in TEST_PROFILE_IDS in .env. Add it or your Telegram account id there "
+               "(comma-separated; an account covers all its profiles), or set "
                "WEBFILL=all, then restart the bot.")
         return await say(f"Website forms are not on for this profile.\n{why}")
     if pid in _webtest_running or webfill._lock.locked():

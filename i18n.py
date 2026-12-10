@@ -330,6 +330,15 @@ T = {
                         "Raise it in 🤖 Auto mode (up to {max} a day), or wait until tomorrow.",
                   "uz": "⛔ <b>Kunlik limit tugadi</b>: bugun {limit} tadan {used} ta ariza.\n"
                         "Uni 🤖 Avto rejimda oshiring (kuniga {max} tagacha) yoki ertagacha kuting."},
+    "run.once": {"en": "\n\n<i>Only this run. Your saved 📍 Location stays as it is.</i>",
+                 "uz": "\n\n<i>Faqat shu safar. Saqlangan 📍 Joylashuv o‘zgarmaydi.</i>"},
+    "run.bad_country": {"en": "I don't know the country “{word}”.\nUse /run germany, /run norway or /run both "
+                              "(or just /run for your saved 📍 Location).",
+                        "uz": "“{word}” davlatini bilmayman.\n/run germany, /run norway yoki /run both yozing "
+                              "(yoki saqlangan 📍 Joylashuv uchun shunchaki /run)."},
+    "run.no_country": {"en": "🇳🇴 Norway is still in testing and not switched on for this profile. /run searches "
+                             "Germany.",
+                       "uz": "🇳🇴 Norvegiya hali sinovda va bu profil uchun yoqilmagan. /run Germaniyada qidiradi."},
     "run.btn_limit": {"en": "🤖 Change the daily limit", "uz": "🤖 Kunlik limitni o‘zgartirish"},
     "run.btn_yes": {"en": "⚡ Yes, search and send now", "uz": "⚡ Ha, hozir qidirib yuborish"},
     "run.btn_addno": {"en": "🇳🇴 Add Norway to this profile", "uz": "🇳🇴 Norvegiyani qo‘shish"},

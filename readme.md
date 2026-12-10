@@ -246,7 +246,7 @@ The interface is in **English or Uzbek (Latin)**, chosen on the first `/start` a
 
 ### Commands
 
-The Telegram `/` menu lists `/start`, `/search`, `/run`, `/profiles`, `/history` and `/videx` (with Uzbek
+The Telegram `/` menu lists `/start`, `/search`, `/run`, `/profiles`, `/history`, `/videx` and `/expatrio` (with Uzbek
 descriptions for Telegram apps set to Uzbek). All other commands still work when typed:
 
 | Command | Description |
@@ -256,8 +256,9 @@ descriptions for Telegram apps set to Uzbek). All other commands still work when
 | `/history` | My applications: numbers, latest applications, employer replies |
 | *(send a PDF/DOCX)* | Upload and parse a CV |
 | `/search` | Find jobs and show them with buttons |
-| `/run` | Search and send applications now |
+| `/run [germany|norway|both]` | Search and send now. With a country: only that country, this run only (the saved 📍 Location stays); Norway only for test profiles |
 | `/videx` | Fill the official German visa form (VIDEX) for the active profile and get the barcode PDF |
+| `/expatrio` | Step-by-step guide for the Expatrio blocked account, with the saved /videx answers to copy |
 | `/auto on\|off\|limit N` | Auto mode |
 | `/location Berlin` · `/location clear` | Search near a German city / all of Germany |
 | `/sender you@gmail.com <app password>` | Connect the email account applications are sent from |
@@ -293,6 +294,15 @@ to an embassy.
 - Server setup: `pip install -r requirements.txt` and once `playwright install --with-deps chromium`.
 - Code: `videx_spec.py` (questions + validation), `videx_fill.py` (browser), `videx_bot.py` (Telegram flow),
   `videx_web.py` + `webapp/` (mini app).
+
+## Blocked account guide (/expatrio)
+
+`/expatrio` (or 🏦 on the `/videx` screen) asks profession, months and amount per month (1100 € recommended,
+992 € minimum) and sends a step-by-step guide for expatrio.com ("Blocked account only"): the steps before the
+account, then name, passport, address and school / employer from the saved /videx answers as tap-to-copy values,
+the total to transfer, and what only the applicant does (terms, payment, IDnow / Postident). The bot fills nothing
+on expatrio.com and sends nothing there (ADR 0008). The application part after "Accept and apply now" is not
+mapped yet and is marked "check on the page". Fees are in `expatrio_bot.py` (`SETUP_FEE`, `FEE_PER_MONTH`).
 
 ### VIDEX mini app (📱 Open VIDEX app)
 

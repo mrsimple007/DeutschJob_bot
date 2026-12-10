@@ -121,13 +121,15 @@ _BUTTONS_JS = r"""() => {
                      return (r.width > 0 || r.height > 0) && s.visibility !== 'hidden' && s.display !== 'none'; };
   let n = window.__wbN || 0;
   const out = [];
+  const MODAL = '[role=dialog][aria-modal=true], dialog[open], .modal.show';    // an open pop-up covers the page
   for (const e of document.querySelectorAll('button, input[type=submit], input[type=button], a, [role=button]')) {
     if (!vis(e) || e.disabled) continue;
     const t = ((e.innerText || e.value || e.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!t) continue;
     if (!e.dataset.wb) e.dataset.wb = 'b' + (n++);
     out.push({ id: e.dataset.wb, text: t, tag: e.tagName.toLowerCase(), type: (e.getAttribute('type') || '').toLowerCase(),
-               href: e.getAttribute('href') || '', inForm: !!e.closest('form'), target: e.getAttribute('target') || '' });
+               href: e.getAttribute('href') || '', inForm: !!e.closest('form'), target: e.getAttribute('target') || '',
+               inDialog: !!e.closest(MODAL), modalOpen: !!document.querySelector(MODAL) });
   }
   window.__wbN = n;
   return out;
@@ -547,6 +549,8 @@ def _shown(f: dict, v) -> str:
 async def _final_button(frame):
     """('next' | 'submit' | None, button id)."""
     buttons = await frame.evaluate(_BUTTONS_JS)
+    if any(b.get("modalOpen") for b in buttons):        # form in a pop-up: buttons behind it cannot be clicked
+        buttons = [b for b in buttons if b.get("inDialog")]
     for b in buttons:
         if NEXT_RE.search(b["text"]) and (b["tag"] != "a" or not b["href"].startswith("http")):
             return "next", b["id"]
@@ -711,7 +715,17 @@ async def submit(sid: str, pid: int) -> dict:
         page, frame = s["page"], s["frame"]
         try:
             before = page.url
-            await frame.locator(f'[data-wb="{s["submit"]}"]').click()
+            btn = frame.locator(f'[data-wb="{s["submit"]}"]')
+            try:
+                await btn.click()
+            except Exception as e:                       # e.g. a banner or pop-up lies over the button
+                log.info("[webfill] %s: send button blocked (%s), closing banners once", s["refnr"], type(e).__name__)
+                await _cookies(page)
+                try:
+                    await btn.click(timeout=5000)
+                except Exception:
+                    log.warning("[webfill] %s: send button could not be clicked", s["refnr"])
+                    return {"ok": False, "screenshot": await _shot(page), "url": page.url}
             await _settle(page)
             await page.wait_for_timeout(1500)
             text = " ".join([await fr.evaluate("() => document.body ? document.body.innerText : ''")

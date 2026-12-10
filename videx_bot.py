@@ -69,6 +69,7 @@ async def videx_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     app = app_button(pid)
     if app:                                         # mini app: upload everything, review and edit on one screen
         rows.insert(0, [app])
+    rows.append([B("🏦 Blocked account (Expatrio) guide", callback_data="ex:open")])
     if saved:
         rows.append([B("🗑 Forget saved visa answers", callback_data="vx:forget")])
     await _send(update,

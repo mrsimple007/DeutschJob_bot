@@ -57,6 +57,9 @@ def main():
     app.add_handler(CommandHandler("language", h.language_cmd))
     app.add_handler(CommandHandler("videx", videx_bot.videx_cmd))
     app.add_handler(CallbackQueryHandler(videx_bot.on_videx, pattern=r"^vx:"))
+    import expatrio_bot
+    app.add_handler(CommandHandler("expatrio", expatrio_bot.expatrio_cmd))   # blocked account copy-paste guide
+    app.add_handler(CallbackQueryHandler(expatrio_bot.on_expatrio, pattern=r"^ex:"))
     app.add_handler(CallbackQueryHandler(h.on_lang, pattern=r"^lang:"))
     app.add_handler(CallbackQueryHandler(h.on_profiles, pattern=r"^prof:"))
     app.add_handler(CallbackQueryHandler(h.on_files, pattern=r"^files:"))

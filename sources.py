@@ -36,8 +36,10 @@ def _safe_url(u, fallback: str) -> str:
 
 # ------------------------------------------------------------------ profile settings
 def is_test(u: Optional[dict]) -> bool:
-    """New sources (Norway, Arbeitnow) are switched on only for test profiles (TEST_PROFILE_IDS)."""
-    return (u or {}).get("tg_id") in TEST_PROFILE_IDS
+    """New sources (Norway, Arbeitnow) and website forms are switched on only for test profiles: a profile id in
+    TEST_PROFILE_IDS, or any profile of a Telegram account listed there (extra profiles have their own ids)."""
+    u = u or {}
+    return u.get("tg_id") in TEST_PROFILE_IDS or (u.get("owner_id") or 0) in TEST_PROFILE_IDS
 
 
 def allowed_countries(u: Optional[dict]) -> list:
@@ -51,9 +53,10 @@ def countries(u: Optional[dict]) -> list:
 
 async def norway_wanted() -> bool:
     for pid in TEST_PROFILE_IDS:
-        u = await db.arun(db.get_user, pid)
-        if u and "no" in countries(u):
-            return True
+        own = await db.arun(db.list_profiles, pid) if pid > 0 else []      # an account: all its profiles
+        for u in own or [await db.arun(db.get_user, pid)]:
+            if u and "no" in countries(u):
+                return True
     return False
 
 
@@ -243,13 +246,14 @@ def expired(ad: dict, now: Optional[datetime] = None) -> bool:
     return bool(ends) and min(ends) < now
 
 
-async def nav_sync(ctx=None) -> dict:
-    """Scheduled: follow NAV's feed from the saved cursor and update the English ads table."""
+async def nav_sync(ctx=None, force: bool = False) -> dict:
+    """Scheduled: follow NAV's feed from the saved cursor and update the English ads table.
+    force: sync even if no profile has Norway saved (a one-off /run norway)."""
     if _sync_lock.locked():
         return {"skipped": "already running"}
     async with _sync_lock:
         try:
-            if not await norway_wanted():
+            if not force and not await norway_wanted():
                 return {"skipped": "no test profile searches Norway"}
             return await _nav_sync()
         except Exception:

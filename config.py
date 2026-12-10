@@ -118,7 +118,7 @@ ADMIN_IDS = {int(x) for x in re.split(r"[,\s;]+", os.getenv("ADMIN_IDS", "")) if
 ALLOW_SHARED_SENDER = os.getenv("ALLOW_SHARED_SENDER", "0") == "1"
 DIGEST_HOUR = 18   # daily admin summary, Berlin time
 # Test profiles (profile ids, extra profiles are negative): left out of admin "Send failed" alerts and the daily
-# summary. The profile's own chat still gets every message. Example: TEST_PROFILE_IDS=-693519734451
+# summary. A Telegram account id here also turns on Norway / Arbeitnow / website forms for all of its profiles. The profile's own chat still gets every message. Example: TEST_PROFILE_IDS=-693519734451
 TEST_PROFILE_IDS = {int(x) for x in re.findall(r"-?\d+", os.getenv("TEST_PROFILE_IDS", ""))}
 # ------------------------------------------------------------------ reply tracking (IMAP)
 REPLY_CHECK_INTERVAL_S = 30 * 60      # check opted-in inboxes every 30 minutes

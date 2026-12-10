@@ -295,18 +295,20 @@ def auto_kb(user: dict, lang=None) -> InlineKeyboardMarkup:
 PUBLIC_COMMANDS = [
     BotCommand("start", "Hello, main commands and your profiles"),
     BotCommand("search", "Find jobs that match your CV"),
-    BotCommand("run", "Search and send applications now"),
+    BotCommand("run", "Search and send now (/run norway, /run germany)"),
     BotCommand("profiles", "All profiles: open, switch, auto on/off"),
     BotCommand("history", "My applications and employer replies"),
     BotCommand("videx", "German visa form (VIDEX) as PDF"),
+    BotCommand("expatrio", "Blocked account (Expatrio): step-by-step guide"),
 ]
 PUBLIC_COMMANDS_UZ = [
     BotCommand("start", "Salom, asosiy buyruqlar va profillar"),
     BotCommand("search", "Rezyumega mos ishlarni topish"),
-    BotCommand("run", "Hozir qidirib, ariza yuborish"),
+    BotCommand("run", "Hozir qidirib yuborish (/run norway, /run germany)"),
     BotCommand("profiles", "Barcha profillar: ochish, almashtirish, avto"),
     BotCommand("history", "Arizalarim va ish beruvchi javoblari"),
     BotCommand("videx", "Germaniya viza anketasi (VIDEX) PDF"),
+    BotCommand("expatrio", "Bloklangan hisob (Expatrio): qadamma-qadam"),
 ]
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("admin", "Clients and auto-mode overview"),
@@ -325,10 +327,31 @@ ABOUT_UZ = "Germaniyada ish: rezyume → mos ishlar → AI motivatsion xat → o
 
 
 
+# /run <country>: words for a one-off country choice (the saved 📍 Location setting is not changed)
+RUN_COUNTRY = {"de": "de", "germany": "de", "deutschland": "de", "german": "de", "germaniya": "de", "olmoniya": "de",
+               "no": "no", "norway": "no", "norge": "no", "norwegen": "no", "norvegiya": "no",
+               "both": "de,no", "all": "de,no", "ikkalasi": "de,no", "hammasi": "de,no"}
+
+
+def _run_user(user: dict, only: str = "") -> dict:
+    """The profile as this run sees it: `only` ('de' | 'no' | 'de,no') replaces its countries for this run."""
+    return {**user, "search_countries": only} if only else user
+
+
 async def run_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = await current_pid(update, ctx)
     lang = await L(update, ctx)
     user = await arun(db.get_user, uid)
+    only = ""
+    if getattr(ctx, "args", None):                    # /run norway | germany | both
+        word = " ".join(ctx.args).strip().lower()
+        only = RUN_COUNTRY.get(word, "?")
+        if only == "?":
+            await show(update, t(lang, "run.bad_country", word=esc(word[:30])), kb_back(lang, "nav:home"))
+            return
+        if user and not all(c in sources.allowed_countries(user) for c in only.split(",")):
+            await show(update, t(lang, "run.no_country"), kb_back(lang, "nav:home"))
+            return
     if not user or not user.get("profile") or not user.get("cv_path"):
         await show(update, t(lang, "auto.need_cv"), kb_back(lang, "nav:home"))
         return
@@ -341,7 +364,8 @@ async def run_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if used >= user["daily_limit"]:
         await show(update, t(lang, "run.limit", used=used, limit=user["daily_limit"], max=MAX_DAILY), _limit_kb(lang))
         return
-    await show(update, _run_text(user, lang), _run_kb(user, lang))
+    await show(update, _run_text(_run_user(user, only), lang) + (t(lang, "run.once") if only else ""),
+               _run_kb(user, lang, only))
 
 
 def _limit_kb(lang) -> InlineKeyboardMarkup:
@@ -354,9 +378,10 @@ def _run_text(user, lang=None) -> str:
             + (t(lang, "run.no_note") if "no" in sources.countries(user) else ""))
 
 
-def _run_kb(user, lang=None) -> InlineKeyboardMarkup:
-    rows = [[B(t(lang, "run.btn_yes"), callback_data="run:yes")], back_row(lang, "nav:home")]
-    if "no" in sources.allowed_countries(user) and "no" not in sources.countries(user):   # test profiles only
+def _run_kb(user, lang=None, only: str = "") -> InlineKeyboardMarkup:
+    rows = [[B(t(lang, "run.btn_yes"), callback_data="run:yes" + (f":{only}" if only else ""))],
+            back_row(lang, "nav:home")]
+    if not only and "no" in sources.allowed_countries(user) and "no" not in sources.countries(user):   # test only
         rows.insert(0, [B(t(lang, "run.btn_addno"), callback_data="run:addno")])
     return InlineKeyboardMarkup(rows)
 
@@ -377,12 +402,15 @@ async def on_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         user = await arun(db.get_user, uid)
         await show(update, _run_text(user, lang), _run_kb(user, lang))
         return
-    if q.data != "run:yes":                           # "run:no" from older messages
+    if not q.data.startswith("run:yes"):              # "run:no" from older messages
         await clear_kb(q)
         return
     user = await arun(db.get_user, uid)
     if not user or not user.get("profile"):
         return
+    only = q.data[len("run:yes:"):] if q.data.startswith("run:yes:") else ""
+    if only and only in RUN_COUNTRY.values():         # /run <country>: this run only
+        user = _run_user(user, only)
     if uid in _running:                               # a double tap: the first scan is already running
         return
     _running.add(uid)
@@ -398,7 +426,7 @@ async def _run_scan(update, ctx, q, uid, user, lang):
     try:
         if "no" in sources.countries(user):           # bring Norway's ads up to date before scanning
             await msg.edit_text(t(lang, "run.nav"))
-            await sources.nav_sync()
+            await sources.nav_sync(force=True)
             await msg.edit_text(t(lang, "run.scanning"))
         st = await autopilot.scan_user(ctx, user, immediate=True)
     except Exception as e:

@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-10
+
+### Added
+- `/expatrio`: step-by-step guide for the Expatrio blocked account (Sperrkonto), with the profile's saved /videx
+  answers as tap-to-copy values. Asks profession, months (3–12) and amount per month (1100 € recommended, 992 €
+  minimum, 1200 €), shows the total to transfer (blocked amount + 119 € set-up + 9 €/month). Nothing is filled or
+  sent on expatrio.com: the applicant fills the pages, accepts the terms, pays and verifies their passport.
+  Button on the /videx screen, entry in the `/` menu. See ADR 0008.
+
+## 2026-12-05
+
+### Fixed (website forms)
+- ✅ Submit crashed ("Locator.click: Timeout") when the application form was in a pop-up: the page's own "Apply"
+  button behind the pop-up was taken as the send button. With a pop-up open, only its buttons count now. A send
+  button that stays covered (banner, overlay) is tried once more after closing banners, then reported as "could
+  not send" with 🔗 Open the page, instead of an unhandled error.
+
+### Added
+- `/run norway`, `/run germany`, `/run both` (also `de`, `no`, `norge`, `deutschland`, `norvegiya`, ...): search and
+  send for that country this time only; the saved 📍 Location is not changed. Norway needs a test profile.
+
+### Fixed
+- Norway (and Arbeitnow, website forms) did not show for a second profile when only the Telegram account id was in
+  `TEST_PROFILE_IDS`. An account id there now covers all of its profiles (`sources.is_test`, `norway_wanted`).
+  Admin alerts and the daily summary still leave out only the ids listed.
+
 ## 2026-12-01
 
 ### Added (website forms: site memory + quick check)
