@@ -276,7 +276,8 @@ Buttons under each job: **Apply**, **Open**, **Skip**. Under a letter draft: **S
 
 ## VIDEX visa form (/videx)
 
-Not connected to job search. `/videx` asks the questions of the official visa application form
+Not connected to job search. `/videx` first asks which client (one per profile; ➕ New client adds an
+empty profile without changing the active one), then asks the questions of the official visa application form
 (videx.diplo.de), fills the web form in headless Chromium and sends back the **barcode PDF** (print, sign,
 bring to the appointment) and the **VIDEX save file** (re-import via "Daten importieren"). Nothing is submitted
 to an embassy.
@@ -297,7 +298,7 @@ to an embassy.
 
 ## Blocked account guide (/expatrio)
 
-`/expatrio` (or 🏦 on the `/videx` screen) asks profession, months and amount per month (1100 € recommended,
+`/expatrio` (or 🏦 on the `/videx` screen) asks the client (profile), then profession, months and amount per month (1100 € recommended,
 992 € minimum) and sends a step-by-step guide for expatrio.com ("Blocked account only"): the steps before the
 account, then name, passport, address and school / employer from the saved /videx answers as tap-to-copy values,
 the total to transfer, and what only the applicant does (terms, payment, IDnow / Postident). The bot fills nothing

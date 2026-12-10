@@ -9,7 +9,8 @@ Part 1 (the steps before the account: profession, age, amount, duration) was map
 Part 2 (the application after "Accept and apply now") is behind a login and is NOT mapped yet: it lists the values
 Expatrio is expected to ask for, marked "check on the page".
 
-Choices (profession, months, monthly amount) live in ctx.user_data["ex"] only. Answer values are never logged."""
+First step: whose account (the client = one of the account's profiles). Choices (profession, months, monthly
+amount) live in ctx.user_data["ex"] only. Answer values are never logged."""
 import asyncio, html
 from datetime import date
 
@@ -19,7 +20,6 @@ from telegram.ext import ContextTypes
 import videx_spec as S
 from db import arun
 from config import log
-from handlers import current_pid
 
 esc = lambda x: html.escape(str(x if x is not None else ""))
 
@@ -28,7 +28,7 @@ HELP_URL = "https://help.expatrio.com/hc/en-us/categories/115000435691-Blocked-A
 MONTHLY_DEFAULT = 1100            # EUR per month we recommend (business choice, above Expatrio's minimum)
 MONTHLY_MIN = 992                 # what Expatrio's calculator shows as required for most visas (2026-12-10)
 MONTHLY_CHOICES = (1100, 992, 1200)
-MONTHS_CHOICES = (3, 6, 9, 12)
+MONTHS_CHOICES = (1, 3, 4, 6, 9, 12)
 MONTHS_DEFAULT = 12
 SETUP_FEE, FEE_PER_MONTH = 119, 9  # Expatrio "Blocked account only" fees as shown on 2026-12-10
 
@@ -198,8 +198,9 @@ def _kb_prof() -> InlineKeyboardMarkup:
 
 
 def _kb_months() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[B(f"{m} months" + (" ✓" if m == MONTHS_DEFAULT else ""), callback_data=f"ex:m:{m}")
-                                  for m in MONTHS_CHOICES]])
+    bs = [B(f"{m} month" + ("s" if m > 1 else "") + (" ✓" if m == MONTHS_DEFAULT else ""), callback_data=f"ex:m:{m}")
+          for m in MONTHS_CHOICES]
+    return InlineKeyboardMarkup([bs[i:i + 3] for i in range(0, len(bs), 3)])
 
 
 def _kb_monthly() -> InlineKeyboardMarkup:
@@ -219,11 +220,25 @@ async def _edit(cq, text: str):
         pass
 
 
+def _who(s: dict) -> str:
+    return f"👤 Client: <b>{esc(s.get('name') or '')}</b>\n"
+
+
 async def expatrio_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    pid = await current_pid(update, ctx)
-    ctx.user_data["ex"] = {"pid": pid}
+    """Step 1: whose blocked account? With one profile, straight to the questions."""
+    import videx_bot as V
+    ctx.user_data.pop("ex", None)
+    cs, kb = await V.client_pick_kb(update.effective_user.id, "ex")
+    if len(cs) == 1:
+        return await start(update, ctx, cs[0][0], cs[0][1])
+    await _send(update, "🏦 <b>Expatrio blocked account</b>\n\nWhose account? Choose the client. The guide uses "
+                        "their saved /videx answers.", kb)
+
+
+async def start(update: Update, ctx, pid: int, name: str):
+    ctx.user_data["ex"] = {"pid": pid, "name": name}
     await _send(update,
-                "🏦 <b>Expatrio blocked account</b>\n\n"
+                "🏦 <b>Expatrio blocked account</b>\n" + _who(ctx.user_data["ex"]) + "\n"
                 "A German visa for study, a language course or job search needs proof of money: a blocked account "
                 "(Sperrkonto). I make a step-by-step guide for expatrio.com with your saved /videx answers to copy. "
                 "You fill the pages and pay yourself; I send nothing to Expatrio.\n\n"
@@ -237,6 +252,18 @@ async def on_expatrio(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if act == "open":
         await cq.answer()
         return await expatrio_cmd(update, ctx)
+    if act == "pick":
+        import videx_bot as V
+        p = await V.picked_client(update, ctx, "ex_pid", parts[2] if len(parts) > 2 else "")
+        if not p:
+            return await cq.answer("That client was not found. Open /expatrio again.", show_alert=True)
+        await cq.answer()
+        try:
+            await cq.edit_message_reply_markup(None)
+        except Exception:
+            pass
+        a = await arun(V.load_answers, p["tg_id"])
+        return await start(update, ctx, p["tg_id"], V.client_name(p, a))
     s = ctx.user_data.get("ex")
     if not s:
         return await cq.answer("This guide has ended. Open /expatrio again.", show_alert=True)
@@ -248,12 +275,12 @@ async def on_expatrio(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if act == "p" and 0 <= val < len(PROFESSIONS):
         s["prof"] = val
         await _edit(cq, f"✅ Profession: <b>{esc(PROFESSIONS[val][0])}</b>")
-        return await _send(update, "<b>How many months will you stay?</b> (Expatrio's “Duration of stay”; most visas "
+        return await _send(update, _who(s) + "<b>How many months will you stay?</b> (Expatrio's “Duration of stay”; most visas "
                                    "ask for 12)", _kb_months())
     if act == "m" and val in MONTHS_CHOICES and "prof" in s:
         s["months"] = val
         await _edit(cq, f"✅ Duration: <b>{val} months</b>")
-        return await _send(update, f"<b>How much per month?</b>\nWe recommend {MONTHLY_DEFAULT} €. Expatrio shows "
+        return await _send(update, _who(s) + f"<b>How much per month?</b>\nWe recommend {MONTHLY_DEFAULT} €. Expatrio shows "
                                    f"{MONTHLY_MIN} € as the minimum for most visas; more gives a buffer, but all of it "
                                    "stays blocked and is paid out monthly after you arrive.", _kb_monthly())
     if act == "a" and val in MONTHLY_CHOICES and "months" in s:
@@ -265,19 +292,19 @@ async def on_expatrio(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def send_guide(update: Update, ctx):
     import videx_bot
     s = ctx.user_data.get("ex") or {}
-    pid = s.get("pid") or await current_pid(update, ctx)
+    pid = s["pid"]
     a = await arun(videx_bot.load_answers, pid)
     try:
         lists = (await asyncio.to_thread(S.form_data, "national"))["lists"]
     except Exception:
         log.warning("[expatrio] VIDEX lists unreachable: codes shown instead of names")
         lists = {}
-    for msg in guide(a, lists, s["prof"], s["months"], s["monthly"]):
-        await _send(update, msg)
+    for i, msg in enumerate(guide(a, lists, s["prof"], s["months"], s["monthly"])):
+        await _send(update, (_who(s) if i == 0 else "") + msg)
     missing = [k for k in NEEDED if not a.get(k)]
-    rows = [[B("🔁 Change choices", callback_data="ex:open")]]
+    rows = [[B("🔁 Change choices", callback_data=f"ex:pick:{pid}"), B("👥 Other client", callback_data="ex:open")]]
     if missing:
-        rows.insert(0, [B("🛂 Save passport data in /videx", callback_data="vx:open")])
+        rows.insert(0, [B("🛂 Save passport data in /videx", callback_data=f"vx:pick:{pid}")])
     await _send(update, ("Some values are not saved yet. Answer them once in /videx and they show up here and on "
                          "the visa form.\n\n" if missing else "")
                 + "Good luck with the account! Open /expatrio again any time.", InlineKeyboardMarkup(rows))

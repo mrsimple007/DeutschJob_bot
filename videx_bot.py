@@ -12,8 +12,8 @@ from telegram.ext import ContextTypes, ApplicationHandlerStop
 import crypto, db, llm
 import videx_spec as S
 from db import arun
-from config import TZ, log
-from handlers import current_pid
+from config import TZ, MAX_PROFILES, log
+from handlers import current_pid, owned_profile
 
 esc = lambda x: html.escape(str(x if x is not None else ""))
 PAGE = 12                                   # list buttons per page
@@ -59,25 +59,100 @@ async def _send(update: Update, text: str, kb=None):
                                                      disable_web_page_preview=True)
 
 
+# ------------------------------------------------------------------ clients (profiles of this Telegram account)
+def client_name(p: dict, a: dict) -> str:
+    """The client's name: from the saved visa answers (as in the passport), else the profile's name."""
+    name = " ".join(x for x in (a.get("given"), a.get("surname")) if x)
+    return name or db.profile_name(p)
+
+
+async def clients(owner: int) -> list:
+    """[(pid, name, saved answers)] of every profile this account manages, oldest first."""
+    out = []
+    for p in await arun(db.list_profiles, owner):
+        a = await arun(load_answers, p["tg_id"])
+        out.append((p["tg_id"], client_name(p, a), len(a)))
+    return out
+
+
+async def client_pick_kb(owner: int, prefix: str, new: bool = False) -> tuple:
+    """(clients, keyboard) for choosing the client. Callbacks: <prefix>:pick:<pid>, <prefix>:newc."""
+    cs = await clients(owner)
+    rows = [[B(f"👤 {name[:34]} · {n} answer(s)" if n else f"👤 {name[:34]} · no answers yet",
+               callback_data=f"{prefix}:pick:{pid}")] for pid, name, n in cs]
+    if new and len(cs) < MAX_PROFILES:
+        rows.append([B("➕ New client", callback_data=f"{prefix}:newc")])
+    return cs, InlineKeyboardMarkup(rows)
+
+
+async def picked_client(update: Update, ctx, key: str, raw: str):
+    """The profile for a pick callback if this account manages it, else None. Remembers it under user_data[key]."""
+    pid = int(raw) if raw.lstrip("-").isdigit() else None
+    p = await owned_profile(update.effective_user.id, pid) if pid is not None else None
+    if p:
+        ctx.user_data[key] = pid
+    return p
+
+
+async def client_pid(update: Update, ctx, key: str) -> int:
+    """The client chosen in this flow (still owned), else the active profile."""
+    pid = ctx.user_data.get(key)
+    if pid is not None and await owned_profile(update.effective_user.id, pid):
+        return pid
+    return await current_pid(update, ctx)
+
+
+async def new_client(update: Update, ctx, key: str):
+    """Creates an empty profile for a new client (not made active: job search stays on the current profile)."""
+    owner = update.effective_user.id
+    if len(await arun(db.list_profiles, owner)) >= MAX_PROFILES:
+        return None
+    pid = await arun(db.create_profile, owner)
+    try:
+        u = await arun(db.get_user, owner)
+        if (u or {}).get("ui_lang"):
+            await arun(db.update_user, pid, ui_lang=u["ui_lang"])
+    except Exception:
+        log.warning("[videx] could not set ui_lang on new profile %s", pid, exc_info=True)
+    log.info("[videx] user %s created client profile %s", owner, pid)
+    ctx.user_data[key] = pid
+    return pid
+
+
 # ------------------------------------------------------------------ entry
 async def videx_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    pid = await current_pid(update, ctx)
+    """Step 1: whose visa form? With one profile, straight to that client's menu."""
+    ctx.user_data.pop("vx", None)
+    cs, kb = await client_pick_kb(update.effective_user.id, "vx", new=True)
+    if len(cs) == 1:
+        ctx.user_data["vx_pid"] = cs[0][0]
+        return await client_menu(update, ctx, cs[0][0], only=True)
+    await _send(update, "🛂 <b>VIDEX visa form</b>\n\nWhose form? Choose the client. Their answers are saved "
+                        "encrypted on their profile and reused next time.", kb)
+
+
+async def client_menu(update: Update, ctx, pid: int, only: bool = False):
     u = await arun(db.get_user, pid)
-    saved = len(await arun(load_answers, pid))
+    a = await arun(load_answers, pid)
+    saved = len(a)
     rows = [[B(v["label"] + ("" if v["ready"] else " · soon"), callback_data=f"vx:t:{k}")]
             for k, v in S.VISA_TYPES.items()]
     app = app_button(pid)
     if app:                                         # mini app: upload everything, review and edit on one screen
         rows.insert(0, [app])
-    rows.append([B("🏦 Blocked account (Expatrio) guide", callback_data="ex:open")])
+    rows.append([B("🏦 Blocked account (Expatrio) guide", callback_data=f"ex:pick:{pid}")])
     if saved:
         rows.append([B("🗑 Forget saved visa answers", callback_data="vx:forget")])
+    if not only:
+        rows.append([B("👥 Other client", callback_data="vx:open")])
+    elif len(await arun(db.list_profiles, update.effective_user.id)) < MAX_PROFILES:
+        rows.append([B("➕ New client", callback_data="vx:newc")])
     await _send(update,
-                f"🛂 <b>VIDEX visa form</b> · 👤 {esc(db.profile_name(u))}\n\n"
+                f"🛂 <b>VIDEX visa form</b> · 👤 Client: <b>{esc(client_name(u, a))}</b>\n\n"
                 "I ask the questions of the official form (videx.diplo.de), fill it in for you and send back "
                 "the PDF with barcodes. You print it, sign it and bring it to your visa appointment. "
                 "Nothing is submitted to the embassy.\n\n"
-                f"Saved answers for this profile: <b>{saved}</b> (stored encrypted, removed by /delete).\n\n"
+                f"Saved answers for this client: <b>{saved}</b> (stored encrypted, removed by /delete).\n\n"
                 + ("📱 <b>Open VIDEX app</b>: upload your documents, check and edit all answers on one screen.\n"
                    "Or answer here in the chat: " if app else "")
                 + "Choose the visa type:", InlineKeyboardMarkup(rows))
@@ -173,7 +248,7 @@ async def store(update: Update, ctx, q: S.Q, value: str):
 
 
 async def start_visa(update: Update, ctx, visa: str):
-    pid = await current_pid(update, ctx)
+    pid = await client_pid(update, ctx, "vx_pid")
     u = await arun(db.get_user, pid)
     try:
         await _lists(visa)
@@ -510,6 +585,25 @@ async def on_videx(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if act == "open":
         await cq.answer()
         return await videx_cmd(update, ctx)
+    if act == "pick":
+        p = await picked_client(update, ctx, "vx_pid", parts[2] if len(parts) > 2 else "")
+        if not p:
+            return await cq.answer("That client was not found. Open /videx again.", show_alert=True)
+        await cq.answer()
+        ctx.user_data.pop("vx", None)
+        try:
+            await cq.edit_message_reply_markup(None)
+        except Exception:
+            pass
+        return await client_menu(update, ctx, p["tg_id"])
+    if act == "newc":
+        pid = await new_client(update, ctx, "vx_pid")
+        if pid is None:
+            return await cq.answer(f"You have the maximum of {MAX_PROFILES} profiles. Delete one in /profiles.",
+                                   show_alert=True)
+        await cq.answer("New client created")
+        ctx.user_data.pop("vx", None)
+        return await client_menu(update, ctx, pid)
     if act == "t":
         visa = parts[2]
         if not S.VISA_TYPES.get(visa, {}).get("ready"):
@@ -518,10 +612,12 @@ async def on_videx(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await start_visa(update, ctx, visa)
     if act == "forget":
         await cq.answer()
-        return await _send(update, "Delete all saved VIDEX answers of this profile?", InlineKeyboardMarkup(
+        u = await arun(db.get_user, await client_pid(update, ctx, "vx_pid"))
+        a = await arun(load_answers, (u or {}).get("tg_id"))
+        return await _send(update, f"Delete all saved VIDEX answers of <b>{esc(client_name(u, a))}</b>?", InlineKeyboardMarkup(
             [[B("🗑 Yes, delete", callback_data="vx:forget!"), B("Cancel", callback_data="vx:x")]]))
     if act == "forget!":
-        pid = await current_pid(update, ctx)
+        pid = await client_pid(update, ctx, "vx_pid")
         await arun(db.set_videx_enc, pid, None)
         ctx.user_data.pop("vx", None)
         await cq.answer("Deleted")

@@ -2,6 +2,12 @@
 
 ## 2026-12-10
 
+### Changed
+- `/videx` and `/expatrio` ask **which client** first (all profiles of the account, by name and saved answers)
+  and show "👤 Client: NAME" on every screen. `/videx` can add a ➕ New client without changing the active
+  profile. Before, both silently used the active profile.
+- `/expatrio`: 1 and 4 months added (1, 3, 4, 6, 9, 12).
+
 ### Added
 - `/expatrio`: step-by-step guide for the Expatrio blocked account (Sperrkonto), with the profile's saved /videx
   answers as tap-to-copy values. Asks profession, months (3–12) and amount per month (1100 € recommended, 992 €
